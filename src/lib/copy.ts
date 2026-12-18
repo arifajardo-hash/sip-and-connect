@@ -30,7 +30,7 @@ export const slackCopy = {
 };
 
 export const ui = {
-  cta: { startCircle: "Start a Circle", howItWorks: "See how it works", whatsCircle: "What's a Circle?", joinRound: "Join the next round", saveIntro: "Save my intro", pause: "Pause me", resume: "Hop back in", sendFeedback: "Send feedback", share: "Pin it to the wall" },
+  cta: { startCircle: "Start a Circle", howItWorks: "See how it works", whatsCircle: "What's a Circle?", runRound: "Run a round", joinRound: "Join the next round", saveIntro: "Save my intro", pause: "Pause me", resume: "Hop back in", sendFeedback: "Send feedback", share: "Pin it to the wall" },
   empty: {
     circle: { title: "Quiet in here.", body: "Be the first to pull up a chair." },
     history: { title: "No coffees yet.", body: "Your first round is coming. Your first punch will be right here." },
@@ -40,6 +40,7 @@ export const ui = {
   paused: { title: "You're on a break.", body: "Hop back in whenever." },
   expired: { title: "That link's gone cold.", body: "Grab a fresh one in Slack with /sip me." },
   errors: {
+    runRound: "That round didn't run. Check your connection and try again.",
     save: "That didn't save. Check your connection and try again.",
     notOrganizer: "Only this Circle's organizers can change that.",
     signedOut: "Your link ran out. Type /sip me in Slack for a fresh one.",

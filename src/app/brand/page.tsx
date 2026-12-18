@@ -9,7 +9,7 @@ import { MatchCard } from "@/components/MatchCard";
 import { StateStamp } from "@/components/Stamp";
 import { Ticket, TearLine } from "@/components/Ticket";
 import { ui } from "@/lib/copy";
-import { InlineSipDemo, ProgressDemo, PunchDemo, ToastDemo } from "./BrandDemos";
+import { InlineSipDemo, ProgressDemo, PunchDemo, RunRoundDemo, ToastDemo } from "./BrandDemos";
 
 export const metadata: Metadata = { title: "Brand kit · Sip & Connect", robots: { index: false } };
 
@@ -59,6 +59,8 @@ export default function Brand() {
             </Ticket>
           </div>
           <PunchDemo />
+          <p className="small muted">The run-a-round flow: shuffle while it runs, MATCHED when it lands (fake 3.5s action).</p>
+          <RunRoundDemo />
         </section>
 
         <section className="section stack">

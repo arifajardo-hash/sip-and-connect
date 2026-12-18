@@ -1,12 +1,12 @@
 :root {
-  --kraft: #eae0cc;
-  --mist: #d8ceb8;
+  --kraft: #f4ebda;
+  --mist: #fbf4e8;
   --ink: #2a2722;
   --pine: #1f5a4e;
   --honey: #dfa12c;
   --poppy: #cb4b33;
   --sage: #9bae96;
-  --line: #cdbfa4;
+  --line: #e4d6bc;
   --on-poppy: #fff7ec;
 
   --radius-card: 10px;
@@ -18,22 +18,6 @@
   --font-display: var(--font-bricolage), "Helvetica Neue", Arial, sans-serif;
   --font-body: var(--font-hanken), "Helvetica Neue", Arial, sans-serif;
   --font-voice: var(--font-newsreader), Georgia, serif;
-}
-
-/* Dark (late-night roast). --line and --sage are not in DESIGN.md's dark table; chosen to match. */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --kraft: #16211c;
-    --mist: #1e2a24;
-    --ink: #eae0cc;
-    --pine: #3e8c7b;
-    --honey: #e6b048;
-    --poppy: #e0624a;
-    --sage: #6e8a78;
-    --line: #2f4038;
-    --shadow-card: 0 6px 0 rgba(0, 0, 0, 0.25), 0 10px 22px rgba(0, 0, 0, 0.3);
-    --shadow-btn: 0 3px 0 rgba(0, 0, 0, 0.35);
-  }
 }
 
 * { box-sizing: border-box; }
@@ -258,16 +242,16 @@ a { color: var(--pine); }
 
 @media (prefers-reduced-motion: no-preference) {
   /* ---- Pour (5s) ---- */
-  .ld-pour .pour-fill-l { animation: ld-fill-l 5s ease-in-out infinite; }
-  .ld-pour .pour-fill-r { animation: ld-fill-r 5s ease-in-out infinite; }
-  .ld-pour .pour-cup-l { animation: ld-slide-l 5s ease-in-out infinite, ld-clink-l 5s ease-in-out infinite; }
-  .ld-pour .pour-cup-r { animation: ld-slide-r 5s ease-in-out infinite, ld-clink-r 5s ease-in-out infinite; }
-  .ld-pour .pour-chemex { animation: ld-chemex 5s ease-in-out infinite; }
-  .ld-pour .pour-chemex-tilt { animation: ld-tilt 5s ease-in-out infinite; }
-  .ld-pour .pour-stream { animation: ld-stream-on 5s linear infinite, ld-flow 0.45s linear infinite; }
-  .ld-pour .pour-route { animation: ld-route 5s ease-in-out infinite; }
-  .ld-pour .pour-travel { animation: ld-travel 5s linear infinite, ld-travel-on 5s linear infinite; }
-  .ld-pour .pour-spark { animation: ld-spark 5s ease-out infinite; }
+  .ld-pour .pour-fill-l { animation: ld-fill-l calc(5s * var(--ld-k, 1)) ease-in-out infinite; }
+  .ld-pour .pour-fill-r { animation: ld-fill-r calc(5s * var(--ld-k, 1)) ease-in-out infinite; }
+  .ld-pour .pour-cup-l { animation: ld-slide-l calc(5s * var(--ld-k, 1)) ease-in-out infinite, ld-clink-l calc(5s * var(--ld-k, 1)) ease-in-out infinite; }
+  .ld-pour .pour-cup-r { animation: ld-slide-r calc(5s * var(--ld-k, 1)) ease-in-out infinite, ld-clink-r calc(5s * var(--ld-k, 1)) ease-in-out infinite; }
+  .ld-pour .pour-chemex { animation: ld-chemex calc(5s * var(--ld-k, 1)) ease-in-out infinite; }
+  .ld-pour .pour-chemex-tilt { animation: ld-tilt calc(5s * var(--ld-k, 1)) ease-in-out infinite; }
+  .ld-pour .pour-stream { animation: ld-stream-on calc(5s * var(--ld-k, 1)) linear infinite, ld-flow 0.45s linear infinite; }
+  .ld-pour .pour-route { animation: ld-route calc(5s * var(--ld-k, 1)) ease-in-out infinite; }
+  .ld-pour .pour-travel { animation: ld-travel calc(5s * var(--ld-k, 1)) linear infinite, ld-travel-on calc(5s * var(--ld-k, 1)) linear infinite; }
+  .ld-pour .pour-spark { animation: ld-spark calc(5s * var(--ld-k, 1)) ease-out infinite; }
 
   @keyframes ld-fill-l { 0% { translate: 0 11px; } 30% { translate: 0 1px; } 94% { translate: 0 1px; } 100% { translate: 0 11px; } }
   @keyframes ld-fill-r { 0%, 34% { translate: 0 11px; } 60% { translate: 0 1px; } 94% { translate: 0 1px; } 100% { translate: 0 11px; } }
@@ -343,3 +327,20 @@ a { color: var(--pine); }
 .steps { margin: 0; padding-left: 22px; }
 .steps li { padding: 4px 0 4px 6px; }
 .steps li::marker { font-family: var(--font-display); font-weight: 700; color: var(--pine); }
+
+/* ---------- landing stage ---------- */
+.landing { min-height: 100dvh; display: flex; flex-direction: column; }
+.landing main { flex: 1; display: flex; flex-direction: column; }
+.hero-top { padding: 12px 24px 20px; }
+.hero-top > * { max-width: 680px; }
+.tabs { display: contents; }
+.tab[aria-selected="true"] { background: var(--pine); color: var(--kraft); border-color: var(--pine); box-shadow: inset 0 3px 0 rgba(0, 0, 0, 0.2); transform: translateY(1px); }
+.stage { position: relative; flex: 1; display: grid; place-items: center; min-height: 340px; padding: 20px 0 28px; }
+.stage-inner { width: 100%; display: grid; place-items: center; position: relative; z-index: 1; }
+.stage-panel { width: 100%; }
+.stage-card { width: min(460px, 100%); margin: 0 auto; }
+@media (prefers-reduced-motion: no-preference) {
+  .stage-settle { animation: settle 0.5s cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+  @keyframes settle { 0% { opacity: 0; transform: translateY(-18px) scale(0.98); } 60% { opacity: 1; transform: translateY(3px) scale(1); } 100% { opacity: 1; transform: none; } }
+}
+.landing main > .container { width: 100%; }

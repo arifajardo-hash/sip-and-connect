@@ -18,9 +18,9 @@ function Spark({ x, y, className }: { x: number; y: number; className: string })
 }
 
 /** 1. Pour across the distance: Chemex fills the left cup, honey travels the route, the right cup fills, the cups clink. */
-function Pour({ id, size }: { id: string; size: number }) {
+function Pour({ id, size, pace }: { id: string; size: number; pace?: number }) {
   return (
-    <svg className="ld ld-pour" width={size} viewBox="0 0 260 130" style={{ height: "auto" }} aria-hidden="true" color="var(--ink)">
+    <svg className="ld ld-pour" width={size} viewBox="0 0 260 130" style={{ height: "auto", ...(pace ? { ["--ld-k" as string]: pace } : {}) }} aria-hidden="true" color="var(--ink)">
       {/* route: perforation motif as a travel line */}
       <g className="pour-route">
         <path d="M64 86C90 40 170 40 196 86" fill="none" stroke="var(--line)" strokeWidth="3" strokeLinecap="round" strokeDasharray="1 9" />
@@ -85,10 +85,10 @@ function Sip({ id, size }: { id: string; size: number }) {
   );
 }
 
-type Props = { variant?: "pour" | "shuffle" | "sip"; size?: number; label?: string };
+type Props = { variant?: "pour" | "shuffle" | "sip"; size?: number; label?: string; /** Multiplier on the pour cycle length. 0.3 plays the whole pour in about a second and a half. */ pace?: number };
 
 /** Loader with role="status". pour: page/async waits. shuffle: making a round. sip: tiny, inline. */
-export function Loader({ variant = "pour", size, label }: Props) {
+export function Loader({ variant = "pour", size, label, pace }: Props) {
   const id = useId().replace(/:/g, "");
   if (variant === "sip") {
     return (
@@ -101,7 +101,7 @@ export function Loader({ variant = "pour", size, label }: Props) {
   const text = label ?? (variant === "pour" ? "Pouring. One sec." : "Shuffling the cups.");
   return (
     <div role="status" className="loader">
-      {variant === "pour" ? <Pour id={id} size={size ?? 300} /> : <Shuffle />}
+      {variant === "pour" ? <Pour id={id} size={size ?? 300} pace={pace} /> : <Shuffle />}
       <p className="small">{text}</p>
     </div>
   );

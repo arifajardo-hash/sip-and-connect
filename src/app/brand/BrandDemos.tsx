@@ -4,6 +4,7 @@ import { Button } from "@/components/Button";
 import { CupProgress } from "@/components/CupProgress";
 import { Loader } from "@/components/Loader";
 import { PunchCard } from "@/components/PunchCard";
+import { RunRound } from "@/components/RunRound";
 import { Toast } from "@/components/Toast";
 
 export function ToastDemo() {
@@ -41,4 +42,8 @@ export function InlineSipDemo() {
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (!busy) return; const t = setTimeout(() => setBusy(false), 3000); return () => clearTimeout(t); }, [busy]);
   return <Button onClick={() => setBusy(true)} disabled={busy}>{busy ? <><Loader variant="sip" /> Saving</> : "Save my intro"}</Button>;
+}
+
+export function RunRoundDemo() {
+  return <RunRound action={() => new Promise((r) => setTimeout(r, 3500))} />;
 }
