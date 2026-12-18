@@ -344,3 +344,14 @@ a { color: var(--pine); }
   @keyframes settle { 0% { opacity: 0; transform: translateY(-18px) scale(0.98); } 60% { opacity: 1; transform: translateY(3px) scale(1); } 100% { opacity: 1; transform: none; } }
 }
 .landing main > .container { width: 100%; }
+
+/* ---------- site loader (every full load) ---------- */
+.site-loader {
+  position: fixed; inset: 0; z-index: 200;
+  display: grid; place-items: center;
+  background: var(--kraft);
+  transition: opacity 0.35s ease;
+}
+.site-loader.leaving { opacity: 0; pointer-events: none; }
+/* Hold page animations until the loader lifts. */
+html[data-loading] body *:not(.site-loader, .site-loader *) { animation-play-state: paused !important; }
