@@ -1,0 +1,152 @@
+:root {
+  --espresso: #24150e;
+  --roast: #6b4226;
+  --cortado: #d1603d;
+  --crema: #e7b36a;
+  --oat: #fbf2e6;
+  --paper: #fffcf6;
+  --grounds: #8a6b52;
+  --ring: #e8d8c2;
+  --sage: #7e9070;
+  --leaf: #5f7a4a;
+
+  --radius-card: 16px;
+  --radius-input: 12px;
+  --radius-pill: 999px;
+  --shadow-warm: 0 8px 24px rgba(107, 66, 38, 0.12);
+
+  --font-display: var(--font-fraunces), Georgia, serif;
+  --font-body: var(--font-hanken), "Helvetica Neue", Arial, sans-serif;
+  --font-mono: var(--font-space-mono), ui-monospace, Menlo, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --espresso: #f3e6d5;
+    --oat: #1a110b;
+    --paper: #241811;
+    --cortado: #e0744e;
+    --grounds: #b9a48c;
+    --ring: #3a2a1e;
+    --shadow-warm: 0 8px 24px rgba(0, 0, 0, 0.35);
+  }
+}
+
+* { box-sizing: border-box; }
+
+html { background: var(--oat); }
+
+body {
+  margin: 0;
+  background: var(--oat);
+  color: var(--espresso);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2 {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-variation-settings: "SOFT" 100;
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+h1 { font-size: 34px; line-height: 1.15; }
+h2 { font-size: 26px; line-height: 1.2; }
+h3 { font-family: var(--font-body); font-size: 19px; font-weight: 700; margin: 0; }
+p { margin: 0; }
+a { color: var(--cortado); }
+
+.hero-title { font-size: clamp(40px, 7vw, 56px); line-height: 1.05; }
+.small { font-size: 13.5px; font-weight: 500; }
+.muted { color: var(--grounds); }
+.ticket {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--grounds);
+}
+
+:focus-visible { outline: 2px solid var(--cortado); outline-offset: 3px; }
+
+/* Layout */
+.container { max-width: 960px; margin: 0 auto; padding: 0 24px; }
+.stack > * + * { margin-top: 16px; }
+.section { padding: 64px 0; }
+.grid-3 { display: grid; gap: 24px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+
+/* Button */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  font: 700 16px/1 var(--font-body);
+  padding: 14px 26px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  cursor: pointer; text-decoration: none;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.btn:hover { transform: translateY(-2px); box-shadow: var(--shadow-warm); }
+.btn:active { transform: translateY(0); }
+.btn-primary { background: var(--cortado); color: var(--paper); }
+.btn-secondary { background: var(--paper); color: var(--espresso); border-color: var(--ring); }
+
+/* Card */
+.card {
+  background: var(--paper);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-warm);
+  padding: 28px;
+}
+
+/* Badge */
+.badge {
+  display: inline-block;
+  font: 500 13.5px/1 var(--font-body);
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+}
+.badge-neutral { background: var(--crema); color: #24150e; }
+.badge-paused { background: var(--sage); color: #fffcf6; }
+.badge-connected { background: var(--leaf); color: #fffcf6; }
+
+/* Avatar with coffee-ring placeholder */
+.avatar {
+  --size: 48px;
+  width: var(--size); height: var(--size);
+  border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  overflow: hidden; flex: none;
+}
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.avatar-ring {
+  border: 2px solid var(--cortado);
+  background: var(--paper);
+  font-family: var(--font-display);
+  font-variation-settings: "SOFT" 100;
+  font-weight: 500;
+  font-size: calc(var(--size) * 0.38);
+  color: var(--espresso);
+}
+
+/* Coffee ring motif */
+.ring-bullet {
+  display: inline-block; width: 12px; height: 12px; border-radius: 50%;
+  border: 2px solid var(--cortado); margin-right: 10px; vertical-align: middle;
+}
+.ring-divider { display: flex; align-items: center; gap: 16px; color: var(--ring); }
+.ring-divider::before, .ring-divider::after { content: ""; flex: 1; height: 1px; background: var(--ring); }
+.ring-divider span { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--cortado); }
+
+/* Logo: two overlapping cups */
+.logo { display: inline-flex; align-items: center; gap: 10px; font-family: var(--font-display); font-weight: 500; font-size: 22px; font-variation-settings: "SOFT" 100; color: var(--espresso); text-decoration: none; }
+
+.site-header { padding: 24px 0; }
+.site-header .container { display: flex; justify-content: space-between; align-items: center; }
+.site-footer { padding: 32px 0 48px; border-top: 1px solid var(--ring); }
+.hero { padding: 72px 0 40px; }
+.hero p.lead { font-size: 19px; max-width: 520px; color: var(--grounds); }
+.row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.pair-demo { display: flex; align-items: center; gap: 12px; }
