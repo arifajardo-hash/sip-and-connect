@@ -247,11 +247,11 @@ Each per-cadence workflow passes its `cadence` (e.g. `cadence=weekly`) in the bo
 
 ## 10. Brand
 
-Implement from `DESIGN.md`:
-- CSS custom properties for the full light + dark palette; warm backgrounds only.
-- Google Fonts: **Fraunces** (display), **Hanken Grotesk** (UI/body), **Space Mono** (small ticket labels).
-- Components: rounded pill **Button** (primary = `--cortado`), **Card**, **Badge** (crema/sage/leaf states), **Avatar** with the coffee-ring placeholder. Warm brown-tinted shadows, generous radii.
-- Follow the DESIGN.md "Don'ts" — no Inter/teal/flat-cold-minimalism.
+Implement from `DESIGN.md` (the office-coffee-corner pinboard concept):
+- CSS custom properties for the full light + dark palette (kraft, mist, ink, pine, honey, poppy, sage, line); one global paper-grain overlay.
+- Google Fonts: **Bricolage Grotesque** (display), **Hanken Grotesk** (UI/body), **Newsreader italic** (member intros and highlights only).
+- Components: **Button** (pine; one poppy "stamp" button per screen), pinned index-card **Card**, rubber-**Stamp** state badge (replaces pills and emoji), stamped-ring **Avatar**, **PunchCard** for round history. Custom hand-drawn SVG icons in `src/components/icons/`.
+- Follow the DESIGN.md anti-slop ban list: no cream + terracotta + serif, no Inter, no eyebrows, no monospace labels, no arrows in buttons, no emoji or stock icon packs.
 
 ---
 

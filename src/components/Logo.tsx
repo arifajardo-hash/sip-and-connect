@@ -1,10 +1,10 @@
-/* Two overlapping circles: two cups, two people. */
+/* Two overlapping mugs forming one connected shape. One color, legible at 16px. */
 export function Logo() {
   return (
     <a className="logo" href="/" aria-label="Sip & Connect home">
-      <svg width="34" height="22" viewBox="0 0 34 22" fill="none" aria-hidden="true">
-        <circle cx="11" cy="11" r="9" stroke="var(--cortado)" strokeWidth="2.5" />
-        <circle cx="23" cy="11" r="9" stroke="var(--roast)" strokeWidth="2.5" />
+      <svg width="36" height="24" viewBox="0 0 36 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M3 8.5c0 5 .6 11 4.8 12.3 1.8.5 3.5.5 5.3 0 4.2-1.3 4.8-7.3 4.6-12.3-4.7-.5-9.8-.5-14.7 0z" />
+        <path d="M17 6.8c4.7-.5 9.8-.5 14.7 0 .2 5-.4 11-4.6 12.3-1.8.5-3.5.5-5.3 0" />
       </svg>
       Sip &amp; Connect
     </a>

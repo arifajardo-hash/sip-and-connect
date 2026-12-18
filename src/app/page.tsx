@@ -1,77 +1,88 @@
 import { Avatar } from "@/components/Avatar";
-import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { Logo } from "@/components/Logo";
-
-const steps = [
-  { n: "01", title: "Pull up a chair", body: "Join your Circle from its Slack channel and write a line or two about you." },
-  { n: "02", title: "Meet someone new", body: "Every round, we pair you with a Circle-mate and send a hello with a couple of things to talk about." },
-  { n: "03", title: "Pick your own time", body: "Then we step back. You two choose when. Skip or pause any round, no questions asked." },
-];
+import { PunchCard } from "@/components/PunchCard";
+import { Stamp } from "@/components/Stamp";
+import { Cup, Pair, Pause, Ticket } from "@/components/icons";
 
 export default function Home() {
   return (
     <>
-      <header className="site-header">
-        <div className="container"><Logo /></div>
-      </header>
+      <header className="site-header"><div className="container"><Logo /></div></header>
 
       <main>
         <section className="hero">
-          <div className="container stack">
-            <span className="ticket">Round 04 · Coffee chats for Slack</span>
-            <h1 className="hero-title">You two should talk.</h1>
-            <p className="lead">Sip &amp; Connect pairs you with someone in your Circle, says the first hello, and gets out of the way.</p>
-            <div className="row">
-              <Button href="#how">How it works</Button>
-              <Button variant="secondary" href="#circles">What&apos;s a Circle?</Button>
+          <div className="container hero-grid">
+            <div className="stack">
+              <h1 className="hero-title">You two should talk.</h1>
+              <p style={{ fontSize: 19 }}>
+                Sip &amp; Connect pairs you with someone in your Slack channel, says the first hello, and then gets out of the way. You pick the time.
+              </p>
+              <div className="row">
+                <Button href="#how">See how a round works</Button>
+                <Button variant="secondary" href="#circles">What&apos;s a Circle?</Button>
+              </div>
             </div>
+
+            <Card tilt={1.5} className="stack" style={{ paddingTop: 36 }}>
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <div className="row" style={{ gap: 0 }}>
+                  <Avatar name="Maya Chen" />
+                  <span style={{ marginLeft: -10 }}><Avatar name="Sam Ortiz" /></span>
+                </div>
+                <Stamp thunk rotate={-6}>Matched</Stamp>
+              </div>
+              <p className="voice">&ldquo;I run support by day and bake sourdough by night. Ask me about my starter, the bread one.&rdquo;</p>
+              <p className="small muted">Maya Chen, in #design-crit</p>
+            </Card>
           </div>
         </section>
+
+        <div className="container"><div className="perforated" aria-hidden="true" /></div>
 
         <section className="section" id="how">
           <div className="container stack">
-            <h2>How it works</h2>
-            <div className="grid-3">
-              {steps.map((s) => (
-                <Card key={s.n} className="stack">
-                  <span className="ticket">{s.n}</span>
-                  <h3>{s.title}</h3>
-                  <p className="muted">{s.body}</p>
-                </Card>
-              ))}
+            <h2>How a round works</h2>
+            <div className="scatter">
+              <Card tilt={-1.5} className="stack" style={{ width: 300 }}>
+                <Cup size={32} />
+                <h3>Pull up a chair</h3>
+                <p>Join your Circle from its Slack channel and write a line or two about yourself.</p>
+              </Card>
+              <Card tilt={1.2} pin="tape" className="stack" style={{ width: 250, marginTop: 28 }}>
+                <Pair size={32} />
+                <h3>Meet someone new</h3>
+                <p>Each round we pair you up and send a hello with a couple of things to talk about.</p>
+              </Card>
+              <Card tilt={-0.8} className="stack" style={{ width: 330, marginTop: 8 }}>
+                <Ticket size={32} />
+                <h3>Pick your own time</h3>
+                <p>Then we step back. Not this round? Skip it or pause before pairing, no explanation needed.</p>
+                <div className="row small"><Pause size={20} /> <span>Pausing is always one tap.</span></div>
+              </Card>
             </div>
           </div>
         </section>
 
-        <div className="container"><div className="ring-divider" aria-hidden="true"><span /></div></div>
+        <div className="container"><div className="perforated" aria-hidden="true" /></div>
 
         <section className="section" id="circles">
-          <div className="container stack">
-            <h2>One channel, one Circle</h2>
-            <p className="muted" style={{ maxWidth: 560 }}>
-              A Circle is a Slack channel. Whoever opts in from it is in the pool. Low pressure, easy to skip, always judgment-free.
-            </p>
-            <Card className="stack" style={{ maxWidth: 420 }}>
-              <div className="pair-demo">
-                <Avatar name="Maya Chen" />
-                <Avatar name="Sam Ortiz" />
-                <Badge tone="connected">Connected</Badge>
-              </div>
-              <p><span className="ring-bullet" />Maya &amp; Sam, over a refill.</p>
-              <div className="row">
-                <Badge>Starter</Badge>
-                <Badge tone="paused">Paused</Badge>
-              </div>
+          <div className="container split">
+            <div className="stack">
+              <h2>One channel, one Circle</h2>
+              <p>A Circle is a Slack channel. Whoever opts in from it is in the pool, and pairs only form inside it. Your history stays yours.</p>
+            </div>
+            <Card tilt={-1} pin="tape" className="stack">
+              <h3>Maya&apos;s punch card</h3>
+              <PunchCard done={5} />
+              <p className="small muted">Five coffees so far. Three to go.</p>
             </Card>
           </div>
         </section>
       </main>
 
-      <footer className="site-footer">
-        <div className="container"><span className="ticket">Hand-poured in Slack</span></div>
-      </footer>
+      <footer className="site-footer"><div className="container small muted">Hand-poured in Slack.</div></footer>
     </>
   );
 }
