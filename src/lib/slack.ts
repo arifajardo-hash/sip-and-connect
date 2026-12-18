@@ -1,0 +1,87 @@
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { getEnv } from "./env";
+
+const MAX_SKEW_SECONDS = 5 * 60;
+const enc = new TextEncoder();
+
+function hexToBytes(hex: string): Uint8Array<ArrayBuffer> | null {
+  if (hex.length % 2 || /[^0-9a-f]/i.test(hex)) return null;
+  const out = new Uint8Array(new ArrayBuffer(hex.length / 2));
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+/**
+ * Verify Slack's v0 HMAC over the RAW body. Read `await req.text()` first and pass it in:
+ * never call req.json() or parse the form before this returns true.
+ */
+export async function verifySlackSignature(req: Request, rawBody: string): Promise<boolean> {
+  const ts = req.headers.get("x-slack-request-timestamp");
+  const sig = req.headers.get("x-slack-signature");
+  if (!ts || !sig?.startsWith("v0=")) return false;
+  const age = Math.abs(Date.now() / 1000 - Number(ts));
+  if (!Number.isFinite(age) || age > MAX_SKEW_SECONDS) return false;
+  const sigBytes = hexToBytes(sig.slice(3));
+  if (!sigBytes) return false;
+  const key = await crypto.subtle.importKey("raw", enc.encode(getEnv().SLACK_SIGNING_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  // subtle.verify compares in constant time
+  return crypto.subtle.verify("HMAC", key, sigBytes, enc.encode(`v0:${ts}:${rawBody}`));
+}
+
+/** Slack needs a 200 within 3 seconds, so slow work runs after the ack. */
+export function afterAck(work: Promise<unknown>): void {
+  const settled = work.catch(() => { /* handlers report their own failures to the user */ });
+  try {
+    getCloudflareContext().ctx.waitUntil(settled);
+  } catch {
+    void settled;
+  }
+}
+
+const apiBase = () => (getEnv().SLACK_API_URL ?? "https://slack.com/api").replace(/\/+$/, "");
+
+async function api<T = Record<string, unknown>>(method: string, body: Record<string, unknown>): Promise<T> {
+  const res = await fetch(`${apiBase()}/${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json; charset=utf-8", Authorization: `Bearer ${getEnv().SLACK_BOT_TOKEN}` },
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json()) as { ok: boolean; error?: string } & T;
+  if (!json.ok) throw new Error(`slack ${method}: ${json.error ?? "failed"}`);
+  return json;
+}
+
+/** Open (or find) the DM with a user and post to it. */
+export async function dm(userId: string, text: string): Promise<void> {
+  const { channel } = await api<{ channel: { id: string } }>("conversations.open", { users: userId });
+  await api("chat.postMessage", { channel: channel.id, text });
+}
+
+export async function postToChannel(channel: string, text: string): Promise<void> {
+  await api("chat.postMessage", { channel, text });
+}
+
+export async function displayName(userId: string, fallback: string): Promise<string> {
+  try {
+    const { user } = await api<{ user: { name?: string; real_name?: string; profile?: { display_name?: string; real_name?: string } } }>("users.info", { user: userId });
+    return user.profile?.display_name || user.profile?.real_name || user.real_name || user.name || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** response_url comes in the signed body, but only follow it if it points at Slack (or the local mock in dev). */
+function allowedResponseUrl(url: string): boolean {
+  if (url.startsWith("https://hooks.slack.com/")) return true;
+  const mock = getEnv().SLACK_API_URL;
+  return !!mock && url.startsWith(new URL(mock).origin + "/");
+}
+
+export async function respond(responseUrl: string, text: string, inChannel = false): Promise<void> {
+  if (!allowedResponseUrl(responseUrl)) return;
+  await fetch(responseUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ response_type: inChannel ? "in_channel" : "ephemeral", text }),
+  });
+}

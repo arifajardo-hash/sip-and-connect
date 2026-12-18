@@ -10,4 +10,6 @@ interface CloudflareEnv {
   MAGIC_LINK_SECRET: string;
   RUN_SECRET: string;
   APP_BASE_URL: string;
+  /** Local testing only: point Slack calls at a mock. Leave unset in production. */
+  SLACK_API_URL?: string;
 }

@@ -23,14 +23,23 @@ export const slackCopy = {
   feedbackButtons: { connected: "We connected", notYet: "Not yet" },
   value: "How was this round for you?",
   starterVote: "Was that a good one?",
-  joined: "You're in. Add a line or two about yourself and you'll be in the next round.",
+  joined: "You're in. Check your DMs for a link to add a line or two about yourself.",
+  alreadyIn: "You're already in this Circle. Here's a fresh link in your DMs.",
+  sentLink: "Sent. Check your DMs.",
+  noParticipant: "You're not in a Circle yet. Type /sip join in a Circle's channel.",
+  linkDm: (url: string) => `Here's your page: <${url}|Open my page>. It works once and runs out in 15 minutes.`,
+  setupInChannel: "Run /sip setup in the channel you want to make a Circle.",
+  alreadyCircle: "This channel is already a Circle. Type /sip join to pull up a chair.",
+  soon: "That one isn't open yet. For now, try /sip join or /sip me.",
+  usage: "Here's what works: /sip setup (make this channel a Circle), /sip join (pull up a chair), /sip me (a fresh link to your page).",
+  hiccup: "That didn't go through. Try the command again.",
   noCircle: "This channel doesn't have a Circle yet. Ask an organizer to run /sip setup here first.",
   circleCreated: (name: string) => `${name} is a Circle now. Anyone here can type /sip join.`,
   cadenceChanged: (cadence: string) => `Heads up: this Circle now pairs ${cadence}.`,
 };
 
 export const ui = {
-  cta: { startCircle: "Start a Circle", howItWorks: "See how it works", whatsCircle: "What's a Circle?", runRound: "Run a round", joinRound: "Join the next round", saveIntro: "Save my intro", pause: "Pause me", resume: "Hop back in", sendFeedback: "Send feedback", share: "Pin it to the wall" },
+  cta: { startCircle: "Brew your own circle", howItWorks: "See how it works", whatsCircle: "What's a Circle?", runRound: "Run a round", joinRound: "Join the next round", saveIntro: "Save my intro", pause: "Pause me", resume: "Hop back in", sendFeedback: "Send feedback", share: "Pin it to the wall" },
   empty: {
     circle: { title: "Quiet in here.", body: "Be the first to pull up a chair." },
     history: { title: "No coffees yet.", body: "Your first round is coming. Your first punch will be right here." },

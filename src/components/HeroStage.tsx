@@ -1,6 +1,5 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Button } from "./Button";
 import { Card } from "./Card";
 import { CoffeeRing, RingBullet } from "./CoffeeRing";
 import { Loader } from "./Loader";
@@ -9,10 +8,12 @@ import { MatchCard } from "./MatchCard";
 import { PunchCard } from "./PunchCard";
 import { TearLine, Ticket } from "./Ticket";
 import { Cup, Pair, Pause, Ticket as TicketIcon } from "./icons";
+import { EmptyState } from "./EmptyState";
 import { ui } from "@/lib/copy";
 
-type Tab = "how" | "circle";
+type Tab = "brew" | "how" | "circle";
 const TABS: { id: Tab; label: string }[] = [
+  { id: "brew", label: ui.cta.startCircle },
   { id: "how", label: ui.cta.howItWorks },
   { id: "circle", label: ui.cta.whatsCircle },
 ];
@@ -40,6 +41,23 @@ function HowItWorks() {
           <p className="small"><RingBullet /><Pause size={18} style={{ verticalAlign: -3 }} /> Pausing is always one tap.</p>
         </Card>
       </div>
+    </div>
+  );
+}
+
+function BrewACircle() {
+  return (
+    <div className="split stage-settle" style={{ maxWidth: 860, margin: "0 auto" }}>
+      <div className="stack">
+        <h2>{ui.cta.startCircle}</h2>
+        <p>Three steps, two minutes, no meeting about the meeting.</p>
+        <ol className="steps">
+          <li>Add the Sip &amp; Connect bot to your channel.</li>
+          <li>Type <strong>/sip setup</strong>.</li>
+          <li>Ask people to type <strong>/sip join</strong>.</li>
+        </ol>
+      </div>
+      <EmptyState tilt={1.5} title={ui.empty.circle.title} body={ui.empty.circle.body} />
     </div>
   );
 }
@@ -104,7 +122,6 @@ export function HeroStage() {
           Sip &amp; Connect pairs you with someone in your Slack channel, says the first hello, then gets out of the way. You pick the time.
         </p>
         <div className="row" style={{ gap: 16 }}>
-          <Button variant="stamp" href="/start">{ui.cta.startCircle}</Button>
           <div className="tabs" role="tablist" aria-label="Learn more">
             {TABS.map((t, i) => (
               <button
@@ -116,7 +133,7 @@ export function HeroStage() {
                 aria-selected={selected === t.id}
                 aria-controls="stage-panel"
                 tabIndex={selected === t.id || (!selected && i === 0) ? 0 : -1}
-                className="btn btn-secondary tab"
+                className={`btn ${t.id === "brew" ? "btn-stamp" : "btn-secondary"} tab`}
                 onClick={() => choose(t.id)}
                 onKeyDown={(e) => onKeyDown(e, i)}
               >
@@ -141,6 +158,8 @@ export function HeroStage() {
         >
           {pouring ? (
             <Loader variant="pour" pace={0.3} />
+          ) : shown === "brew" ? (
+            <BrewACircle key="brew" />
           ) : shown === "how" ? (
             <HowItWorks key="how" />
           ) : shown === "circle" ? (
