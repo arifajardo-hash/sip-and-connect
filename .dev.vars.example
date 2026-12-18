@@ -4,3 +4,5 @@ SLACK_SIGNING_SECRET=
 MAGIC_LINK_SECRET=
 RUN_SECRET=
 APP_BASE_URL=http://localhost:3000
+# Local testing only (npm run test:local). A localhost URL for the fake Slack API. Leave unset in production.
+SLACK_API_URL=http://localhost:4010

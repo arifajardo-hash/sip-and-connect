@@ -33,6 +33,14 @@ npm run dev        # Wrangler emulates the Workers runtime + D1/KV/R2 bindings l
 
 Apply the D1 schema with `wrangler d1 migrations apply <DB>`. Local env vars go in a `.dev.vars` file (same format as `.env`) — **never commit it**. Real secrets live in the Webflow Cloud dashboard, not in the repo.
 
+### Test locally before pushing
+
+1. `cp .dev.vars.example .dev.vars` and put **throwaway local values** in it (never real tokens or production secrets). `APP_BASE_URL` must match the port you run on.
+2. `npm run db:migrate:local`, then `npm run dev` (add `-- -p 3100` to match a 3100 `APP_BASE_URL`).
+3. **Slack flows, no Slack:** in a second terminal run `npm run test:local`. It starts a fake Slack API, sends correctly signed `/sip` requests, and checks signatures, setup, join, magic links, `/me` and `/api/me`. It refuses to run unless `SLACK_API_URL` points at localhost, and it cleans up its own rows.
+4. **Open `/me` in a browser:** `npm run mint-link -- U12345` prints a working login link for that Slack user ID. The user needs a participant row first (join in Slack, or insert one with `npx wrangler d1 execute DB --local --command "..."`).
+5. **Closest to production:** `npm run preview` builds with OpenNext and runs on the Workers runtime.
+
 ## Environment variables & secrets
 
 Set these as **Secrets** in the Webflow Cloud environment (names only — no values in the repo):
