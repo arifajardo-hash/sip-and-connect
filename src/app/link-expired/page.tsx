@@ -1,6 +1,7 @@
 import { Card } from "@/components/Card";
 import { Logo } from "@/components/Logo";
 import { Stamp } from "@/components/Stamp";
+import { ui } from "@/lib/copy";
 
 export default function LinkExpired() {
   return (
@@ -8,9 +9,9 @@ export default function LinkExpired() {
       <header className="site-header"><div className="container"><Logo /></div></header>
       <main className="container section">
         <Card tilt={-1} className="stack" style={{ maxWidth: 480 }}>
-          <Stamp tone="sage" rotate={3}>Expired</Stamp>
-          <h1>That link has gone cold.</h1>
-          <p>Magic links work once and expire after 15 minutes. Run <strong>/sip me</strong> in Slack and we&apos;ll send a fresh one.</p>
+          <Stamp tone="sage" rotate={3} thunk>Expired</Stamp>
+          <h1>{ui.expired.title}</h1>
+          <p>Grab a fresh one in Slack with <strong>/sip me</strong>.</p>
         </Card>
       </main>
     </>
