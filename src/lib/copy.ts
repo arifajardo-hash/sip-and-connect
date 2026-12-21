@@ -41,8 +41,7 @@ export const slackCopy = {
   setupInChannel: "Run /sip setup in the channel you want to make a Circle.",
   alreadyCircle: "This channel is already a Circle. Type /sip join to pull up a chair.",
   notHere: "Sip & Connect isn't switched on in this channel yet.",
-  soon: "That one isn't open yet. For now, try /sip join, /sip me, /sip history, /sip feedback or /sip wall.",
-  usage: "Here's what works: /sip setup (make this channel a Circle), /sip join (pull up a chair), /sip me (a fresh link to your page), /sip pause and /sip resume (step out or back in), /sip run (organizers: pair up a round now), /sip history, /sip feedback and /sip wall (a fresh link to each page).",
+  usage: "Here's what works: /sip setup (make this channel a Circle), /sip join (pull up a chair), /sip me (a fresh link to your page), /sip pause and /sip resume (step out or back in), /sip run (organizers: pair up a round now), /sip history, /sip feedback and /sip wall (a fresh link to each page), /sip dashboard (organizers: your Circles).",
   runWorking: "Pairing now. Give it a moment.",
   roundMade: (pairs: number, people: number) => `A new round is paired: ${people} people in ${pairs} ${pairs === 1 ? "group" : "groups"}. Check your DMs.`,
   notEnough: "A round needs at least two people. Ask others to type /sip join, or check who's paused or sitting this one out.",
@@ -50,7 +49,8 @@ export const slackCopy = {
   hiccup: "That didn't go through. Try the command again.",
   noCircle: "This channel doesn't have a Circle yet. Ask an organizer to run /sip setup here first.",
   circleCreated: (name: string) => `${name} is a Circle now. Anyone here can type /sip join.`,
-  cadenceChanged: (cadence: string) => `Heads up: this Circle now pairs ${cadence}.`,
+  cadenceChanged: (cadence: string) => cadence === "manual" ? "Heads up: this Circle now pairs only when an organizer runs a round." : `Heads up: this Circle now pairs ${cadence}.`,
+  circleStatus: (status: string) => status === "paused" ? "Heads up: this Circle is on a break. No rounds until an organizer turns it back on." : "Heads up: this Circle is back. Rounds are on again.",
 };
 
 export const ui = {
@@ -62,6 +62,7 @@ export const ui = {
     feedback: { title: "Nothing here yet.", body: "When someone sends an idea or a bug, it lands here." },
   },
   feedbackPage: { title: "Got an idea? A bug?", body: "Tell us what would make Sip & Connect better. A real person reads every one.", sent: "Sent. Thank you." },
+  dashboard: { title: "Your Circles", body: "Who's in, who's been paired, and what people are saying.", noCircles: { title: "No Circles to run yet.", body: "Type /sip setup in a channel to make one." }, saved: "Saved. The Circle's been told.", savedQuiet: "Saved." },
   wallPage: { title: "The Circle wall", body: "Photos, highlights and questions the Circle chose to share." },
   historyPage: { title: "Your coffees", body: "Every round you've been part of." },
   paused: { title: "You're on a break.", body: "Hop back in whenever." },

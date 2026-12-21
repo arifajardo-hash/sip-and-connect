@@ -105,7 +105,7 @@ try {
   // More commands
   o = await cmd("U2", CH, "me"); ok("/sip me DMs a fresh link", o.log.some((l) => l.url.endsWith("chat.postMessage") && /verify/.test(l.body.text)));
   o = await cmd("U9", CH, "me"); ok("/sip me for a non-member says join first", says(o, /join/));
-  o = await cmd("U2", CH, "dashboard"); ok("unfinished commands answer plainly", says(o, /isn't open yet/));
+  o = await cmd("U2", CH, "wibble"); ok("an unknown command lists what works", says(o, /Here's what works/));
 
   // ---- Phase 5: pairing ----
   const { matchPeople, pickStarters } = await import("../src/lib/pairing.ts");
@@ -325,8 +325,51 @@ try {
   const big = new Uint8Array(5 * 1024 * 1024 + 10); big.set(png);
   ok("an oversize photo is rejected", (await wpost(form({ circleId: FC, type: "photo" }, new File([big], "big.png", { type: "image/png" })))).status === 413);
   ok("the page lists the posts", (await (await rfetch(BASE + `/wall/${FC}`, { headers: { cookie: cw } })).text()).includes("We shipped the thing"));
-  ok("someone else can't take down your post", (await postJson("/api/wall", { hide: upj.id }, await sessionFor(M2, "wall"))).status === 403);
+  ok("someone else can't take down your post", (await postJson("/api/wall", { hide: upj.id }, await sessionFor(["UF2", "UF3", "UF4"].find((u) => u !== M1), "wall"))).status === 403);
   ok("you can take down your own photo, and it's gone", (await postJson("/api/wall", { hide: upj.id }, cw)).status === 200 && (await rfetch(BASE + `/api/wall/image/${upj.id}`, { headers: { cookie: cw } })).status === 404);
+
+  // ---- Phase 8: organizer dashboard ----
+  o = await cmd("UF2", CHF, "dashboard", FN);
+  ok("/sip dashboard is for organizers only", says(o, /organizers/) && !o.log.some((l) => l.url.endsWith("chat.postMessage")));
+  const dOrg = await sessionFor("UF1", "dashboard");
+  const dMem = await sessionFor("UF2", "wall");
+  ok("/sip dashboard DMs an organizer a link", !!dOrg);
+  const dPage = await (await rfetch(BASE + "/dashboard", { headers: { cookie: dOrg } })).text();
+  ok("the dashboard shows the Circle, its people and the latest round", dPage.includes("feedback-test") && dPage.includes("Latest round") && dPage.includes("in, "));
+  ok("the dashboard shows feedback from the Circle's own members", dPage.includes("Let me pick my day"));
+  ok("a member who isn't an organizer sees no Circles", (await (await rfetch(BASE + "/dashboard", { headers: { cookie: dMem } })).text()).includes("No Circles to run yet"));
+  ok("the dashboard without a session redirects", (await (await rfetch(BASE + "/dashboard", { redirect: "manual" })).text()).includes("url=/link-expired"));
+
+  const upd = (b, c) => postJson("/api/circles/update", b, c);
+  ok("update without a session is 401", (await upd({ circleId: FC, cadence: "weekly" })).status === 401);
+  ok("update by a non-organizer is 403 and changes nothing", (await upd({ circleId: FC, cadence: "weekly" }, dMem)).status === 403 && sql(`SELECT cadence c FROM circles WHERE id='${FC}'`)[0].c === "manual");
+  ok("a body that names an organizer is ignored", (await upd({ circleId: FC, cadence: "weekly", organizer_slack_ids: '["UF2"]', slackUserId: "UF1" }, dMem)).status === 403);
+  ok("update rejects a bad cadence", (await upd({ circleId: FC, cadence: "daily" }, dOrg)).status === 400);
+  ok("update rejects a bad status", (await upd({ circleId: FC, status: "gone" }, dOrg)).status === 400);
+  ok("update with nothing to change is 400", (await upd({ circleId: FC }, dOrg)).status === 400);
+  ok("update for a missing Circle is 403 for everyone", (await upd({ circleId: "nope", cadence: "weekly" }, dOrg)).status === 403);
+  ok("update rejects non-JSON", (await rfetch(BASE + "/api/circles/update", { method: "POST", headers: { "content-type": "text/plain", cookie: dOrg }, body: "{}" })).status === 415);
+
+  log.length = 0;
+  let ur = await upd({ circleId: FC, cadence: "weekly" }, dOrg); let uj = await ur.json();
+  const notice = log.find((l) => l.url.endsWith("chat.postMessage") && l.body.channel === CHF);
+  ok("an organizer can change the cadence", ur.status === 200 && uj.changed === true && sql(`SELECT cadence c FROM circles WHERE id='${FC}'`)[0].c === "weekly", JSON.stringify(uj));
+  ok("a cadence change posts a notice in the Circle's channel", !!notice && /weekly/.test(notice.body.text) && uj.noticed === true, JSON.stringify(log.map((l) => l.url)));
+  log.length = 0;
+  uj = await (await upd({ circleId: FC, cadence: "weekly" }, dOrg)).json();
+  ok("setting the same cadence changes nothing and posts nothing", uj.changed === false && !log.some((l) => l.url.endsWith("chat.postMessage")));
+  log.length = 0;
+  await upd({ circleId: FC, status: "paused" }, dOrg);
+  ok("pausing the Circle posts a notice and stops rounds", sql(`SELECT status s FROM circles WHERE id='${FC}'`)[0].s === "paused" && log.some((l) => l.body.channel === CHF && /break/.test(l.body.text || "")));
+  uj = await (await upd({ circleId: FC, runRound: true }, dOrg)).json();
+  ok("a paused Circle won't run a round", uj.round?.status === "paused", JSON.stringify(uj));
+  log.length = 0;
+  await upd({ circleId: FC, status: "active" }, dOrg);
+  ok("turning it back on posts a notice", log.some((l) => l.body.channel === CHF && /back/.test(l.body.text || "")));
+  const before = sql(`SELECT count(*) n FROM rounds WHERE circle_id='${FC}'`)[0].n;
+  uj = await (await upd({ circleId: FC, runRound: true }, dOrg)).json();
+  ok("an organizer can run a round from the dashboard", uj.round?.status === "paired" && sql(`SELECT count(*) n FROM rounds WHERE circle_id='${FC}'`)[0].n === before + 1, JSON.stringify(uj));
+  ok("a non-organizer can't run a round", (await upd({ circleId: FC, runRound: true }, dMem)).status === 403);
 } catch (e) {
   console.error("\n" + (e instanceof Error ? e.message : e));
   failed++;
@@ -334,6 +377,8 @@ try {
   try {
     sql("DELETE FROM starter_votes WHERE starter_id NOT IN (SELECT id FROM conversation_starters WHERE source='seed') OR slack_user_id LIKE 'UF%' OR slack_user_id LIKE 'UR%'");
     sql("DELETE FROM feedback WHERE text='Let me pick my day'");
+    // Rate-limit counters live in local KV; clear this run's so repeated runs start clean.
+    for (const u of ["UF1", "UF2", "UF3", "UF4"]) for (const k of [`rl:wall:${u}`, `rl:feedback:${u}`]) { try { execSync(`npx wrangler kv key delete --local --binding KV "${k}"`, { cwd: root, stdio: "ignore" }); } catch { /* not set */ } }
     sql("DELETE FROM conversation_starters WHERE source='community' AND circle_id IN (SELECT id FROM circles WHERE slack_channel_id LIKE 'CTEST%')");
     sql("DELETE FROM circle_wall WHERE circle_id IN (SELECT id FROM circles WHERE slack_channel_id LIKE 'CTEST%')");
     sql("UPDATE conversation_starters SET score = COALESCE((SELECT SUM(value) FROM starter_votes v WHERE v.starter_id = conversation_starters.id), 0)");

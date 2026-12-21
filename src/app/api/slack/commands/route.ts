@@ -3,6 +3,7 @@ import { addParticipant, circleByChannel, createCircle, participantsForUser, upd
 import { afterAck, displayName, dm, respond, verifySlackSignature } from "@/lib/slack";
 import { slackCopy } from "@/lib/copy";
 import { getEnv } from "@/lib/env";
+import { organizedCircles } from "@/lib/dashboard";
 import { isOrganizer, runRound } from "@/lib/rounds";
 import { ui } from "@/lib/copy";
 
@@ -68,8 +69,12 @@ async function handle(c: Cmd) {
         await dm(c.userId, slackCopy.linkDm(await buildMagicLink(c.userId, `/wall/${target.circle_id}`)));
         return say(slackCopy.sentLink);
       }
-      case "dashboard":
-        return say(slackCopy.soon);
+      case "dashboard": {
+        // Only people who organize a Circle get this link.
+        if (!(await organizedCircles(c.userId)).length) return say(ui.errors.notOrganizer);
+        await dm(c.userId, slackCopy.linkDm(await buildMagicLink(c.userId, "/dashboard")));
+        return say(slackCopy.sentLink);
+      }
       default:
         return say(slackCopy.usage);
     }

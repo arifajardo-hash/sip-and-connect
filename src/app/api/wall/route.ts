@@ -43,12 +43,13 @@ export async function POST(req: Request) {
     if (!(await isMember(circleId, session.slackUserId))) return bad("Not in this Circle", 403);
     if (text.length > MAX_WALL_TEXT) return bad(`Keep it under ${MAX_WALL_TEXT} characters`);
     if (type !== "photo" && !text) return bad(ui.errors.noText);
-    if (!(await allow(`wall:${session.slackUserId}`, 20, 3600))) return bad(ui.errors.tooMany, 429);
 
     const db = getEnv().DB;
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     let imageKey: string | null = null;
+    // Count only posts that passed every check, so a rejected upload doesn't use up someone's allowance.
+    const limited = () => allow(`wall:${session.slackUserId}`, 20, 3600).then((ok) => !ok);
 
     if (type === "photo") {
       const file = form.get("photo");
@@ -59,10 +60,12 @@ export async function POST(req: Request) {
       const kind = sniffImage(bytes);
       // Both the declared type and the real bytes must be an allowed image.
       if (!kind || !IMAGE_TYPES[file.type] || file.type !== kind) return bad(ui.errors.notImage, 415);
+      if (await limited()) return bad(ui.errors.tooMany, 429);
       imageKey = `wall/${circleId}/${crypto.randomUUID()}.${IMAGE_TYPES[kind]}`;
       await getEnv().BUCKET.put(imageKey, bytes, { httpMetadata: { contentType: kind } });
     }
 
+    if (type !== "photo" && (await limited())) return bad(ui.errors.tooMany, 429);
     const stmts = [db.prepare("INSERT INTO circle_wall (id, circle_id, author_slack_id, type, text, image_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(id, circleId, session.slackUserId, type, text || null, imageKey, now)];
     // A question can also join the Circle's own conversation starters, if the author ticks the box.
     if (type === "question" && form.get("asStarter") === "on") {

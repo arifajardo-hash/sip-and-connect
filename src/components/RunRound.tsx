@@ -11,10 +11,12 @@ import { ui } from "@/lib/copy";
  */
 export function RunRound({ action }: { action: () => Promise<unknown> }) {
   const [state, setState] = useState<"idle" | "running" | "done" | "error">("idle");
+  const [err, setErr] = useState<string | null>(null);
 
   async function run() {
     setState("running");
-    try { await action(); setState("done"); } catch { setState("error"); }
+    setErr(null);
+    try { await action(); setState("done"); } catch (e) { setErr(e instanceof Error && e.message ? e.message : null); setState("error"); }
   }
 
   if (state === "running") return <Loader variant="shuffle" label="Shuffling the cups. Hang tight." />;
@@ -26,7 +28,7 @@ export function RunRound({ action }: { action: () => Promise<unknown> }) {
           <p>Round made. Everyone&apos;s paired and the hellos are on their way.</p>
         </div>
       )}
-      {state === "error" && <p role="alert">{ui.errors.runRound}</p>}
+      {state === "error" && <p role="alert">{err ?? ui.errors.runRound}</p>}
       <div><Button onClick={run}>{ui.cta.runRound}</Button></div>
     </div>
   );
