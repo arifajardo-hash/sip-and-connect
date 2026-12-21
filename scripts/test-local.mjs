@@ -171,6 +171,39 @@ try {
   ok("if group DMs fail, each person is DMed instead", j.results[0].status === "paired" && j.results[0].delivered === j.results[0].pairs && fb.length === j.results[0].people && fb.every((t) => /paired with/.test(t)), JSON.stringify(j.results[0]));
   failGroup = false;
 
+  // ---- Phase 6: reminders and buttons ----
+  const remind = (body, headers = {}) => rfetch(BASE + "/api/rounds/remind", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  ok("remind without the secret is 401", (await remind({ circleId: RC })).status === 401);
+  ok("remind for a manual cadence is refused", (await remind({ cadence: "manual" }, RS)).status === 400);
+  log.length = 0;
+  j = await (await remind({ circleId: RC, day: "Friday" }, RS)).json();
+  const rem = log.filter((l) => l.url.endsWith("chat.postMessage") && l.body.blocks);
+  ok("reminders go to every active person, not paused ones", j.results[0].status === "reminded" && j.results[0].sent === 7 && rem.length === 7, JSON.stringify(j.results[0]));
+  ok("the reminder names the day", rem.every((l) => /Friday/.test(l.body.text)));
+  const acts = (l) => l.body.blocks.find((b) => b.type === "actions").elements;
+  ok("each reminder has skip, pause and stay buttons", rem.every((l) => acts(l).map((a) => a.action_id).join() === "skip_next,pause_me,stay_in"));
+  const idOf = (u) => sql(`SELECT id FROM participants WHERE circle_id='${RC}' AND slack_user_id='${u}'`)[0].id;
+  const stat = (u) => sql(`SELECT status s, opt_out_next_round o FROM participants WHERE circle_id='${RC}' AND slack_user_id='${u}'`)[0];
+  const act = async (user, action_id, value, sec) => {
+    log.length = 0;
+    const b = new URLSearchParams({ payload: JSON.stringify({ type: "block_actions", user: { id: user }, response_url: MOCK + "/hooks/resp", actions: [{ action_id, value }] }) }).toString();
+    const r = await rfetch(BASE + "/api/slack/interactivity", { method: "POST", headers: sign(b, undefined, sec), body: b });
+    await sleep(1000);
+    return { status: r.status, hook: log.find((l) => l.url === "/hooks/resp")?.body };
+  };
+  let a = await act("UR2", "skip_next", idOf("UR2"));
+  ok("Skip next round sets the skip and replaces the message", a.status === 200 && stat("UR2").o === 1 && a.hook?.replace_original === true && /sitting this round out/.test(a.hook.text), JSON.stringify(a));
+  a = await act("UR2", "stay_in", idOf("UR2"));
+  ok("Keep me in undoes the skip", stat("UR2").o === 0 && /in for the next round/.test(a.hook?.text ?? ""));
+  a = await act("UR3", "pause_me", idOf("UR3"));
+  ok("Pause me pauses", stat("UR3").s === "paused" && /break/.test(a.hook?.text ?? ""));
+  a = await act("UR4", "pause_me", idOf("UR5"));
+  ok("someone else's button changes nothing", stat("UR5").s === "active" && !a.hook);
+  ok("a button with a bad signature is 401", (await act("UR2", "skip_next", idOf("UR2"), "wrong")).status === 401 && stat("UR2").o === 0);
+  o = await cmd("UR5", CHR, "pause", "round-test"); ok("/sip pause pauses you", stat("UR5").s === "paused" && says(o, /break/));
+  o = await cmd("UR5", CHR, "resume", "round-test"); ok("/sip resume brings you back", stat("UR5").s === "active" && says(o, /back in/));
+  o = await cmd("U9", CHR, "pause", "round-test"); ok("/sip pause for a non-member says join first", says(o, /not in this Circle/));
+
   // /sip run, trio, and the guards
   await cmd("UT1", CHT, "setup", "trio-test"); await cmd("UT2", CHT, "join", "trio-test"); await cmd("UT3", CHT, "join", "trio-test");
   const TC = circleId(CHT);

@@ -1,5 +1,5 @@
 import { buildMagicLink } from "@/lib/auth";
-import { addParticipant, circleByChannel, createCircle, participantsForUser } from "@/lib/db";
+import { addParticipant, circleByChannel, createCircle, participantsForUser, updateParticipant } from "@/lib/db";
 import { afterAck, displayName, dm, respond, verifySlackSignature } from "@/lib/slack";
 import { slackCopy } from "@/lib/copy";
 import { getEnv } from "@/lib/env";
@@ -45,7 +45,15 @@ async function handle(c: Cmd) {
         if (r.status === "paired") return say(slackCopy.roundMade(r.pairs, r.people), true);
         return say(r.status === "paused" ? slackCopy.circlePaused : slackCopy.notEnough);
       }
-      case "history": case "feedback": case "wall": case "dashboard": case "pause": case "resume":
+      case "pause": case "resume": {
+        const circle = await circleByChannel(c.channelId);
+        if (!circle) return say(slackCopy.noCircle);
+        const mine = (await participantsForUser(c.userId)).find((p) => p.circle_id === circle.id);
+        if (!mine) return say(slackCopy.notInCircle);
+        await updateParticipant(mine.id, { status: c.sub === "pause" ? "paused" : "active" });
+        return say(c.sub === "pause" ? slackCopy.paused : slackCopy.resumed);
+      }
+      case "history": case "feedback": case "wall": case "dashboard":
         return say(slackCopy.soon);
       default:
         return say(slackCopy.usage);

@@ -52,9 +52,9 @@ async function api<T = Record<string, unknown>>(method: string, body: Record<str
 }
 
 /** Open (or find) the DM with a user and post to it. */
-export async function dm(userId: string, text: string): Promise<void> {
+export async function dm(userId: string, text: string, blocks?: unknown[]): Promise<void> {
   const { channel } = await api<{ channel: { id: string } }>("conversations.open", { users: userId });
-  await api("chat.postMessage", { channel: channel.id, text });
+  await api("chat.postMessage", { channel: channel.id, text, ...(blocks ? { blocks } : {}) });
 }
 
 /** Open one group DM with everyone and post to it. Throws if Slack won't open it, so callers can fall back. */
@@ -88,11 +88,12 @@ function allowedResponseUrl(url: string): boolean {
   return !!mock && url.startsWith(new URL(mock).origin + "/");
 }
 
-export async function respond(responseUrl: string, text: string, inChannel = false): Promise<void> {
+/** Reply through a response_url. `replace` swaps out the message a button was on (and its buttons). */
+export async function respond(responseUrl: string, text: string, inChannel = false, replace = false): Promise<void> {
   if (!allowedResponseUrl(responseUrl)) return;
   await fetch(responseUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ response_type: inChannel ? "in_channel" : "ephemeral", text }),
+    body: JSON.stringify(replace ? { replace_original: true, text } : { response_type: inChannel ? "in_channel" : "ephemeral", text }),
   });
 }

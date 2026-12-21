@@ -22,6 +22,8 @@ export const slackCopy = {
   skipped: "Got it. You're sitting this round out. You'll be back in for the next one.",
   paused: "You're on a break. Hop back in whenever.",
   resumed: "You're back in. Next round, you're on the list.",
+  stayedIn: "You're in for the next round.",
+  notInCircle: "You're not in this Circle yet. Type /sip join to pull up a chair.",
   /** Session feedback. */
   feedback: (partner: string) => `Did you and ${partner} manage to connect? No wrong answer.`,
   feedbackButtons: { connected: "We connected", notYet: "Not yet" },
@@ -36,7 +38,7 @@ export const slackCopy = {
   alreadyCircle: "This channel is already a Circle. Type /sip join to pull up a chair.",
   notHere: "Sip & Connect isn't switched on in this channel yet.",
   soon: "That one isn't open yet. For now, try /sip join or /sip me.",
-  usage: "Here's what works: /sip setup (make this channel a Circle), /sip join (pull up a chair), /sip me (a fresh link to your page), /sip run (organizers: pair up a round now).",
+  usage: "Here's what works: /sip setup (make this channel a Circle), /sip join (pull up a chair), /sip me (a fresh link to your page), /sip pause and /sip resume (step out or back in), /sip run (organizers: pair up a round now).",
   runWorking: "Pairing now. Give it a moment.",
   roundMade: (pairs: number, people: number) => `A new round is paired: ${people} people in ${pairs} ${pairs === 1 ? "group" : "groups"}. Check your DMs.`,
   notEnough: "A round needs at least two people. Ask others to type /sip join, or check who's paused or sitting this one out.",

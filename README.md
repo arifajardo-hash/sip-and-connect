@@ -50,6 +50,19 @@ npm run slack:mock         # terminal 2, then open http://localhost:4010
 
 The mock plays the workspace. Pick a person and a channel, type `/sip setup`, `/sip join`, `/sip me`, and read the replies and DMs. Magic links in the DMs open your local app. **Reset local data** empties your local Circles and people (seed starters stay). It can't run at the same time as `npm run test:local`, since both use port 4010. To use real Slack instead, remove `SLACK_API_URL` and see `npm run slack:dev`.
 
+## Scheduling (Slack Workflows)
+
+Webflow Cloud has no cron, so scheduled Slack Workflows call the app. Make two workflows per cadence in Workflow Builder, each with a schedule trigger and a "Send a web request" step:
+
+| Workflow | When | POST to | Body |
+|----------|------|---------|------|
+| Reminder | `reminder_lead_days` (default 2) before pairing | `APP_BASE_URL/api/rounds/remind` | `{"cadence":"weekly"}` |
+| Pairing | the pairing time | `APP_BASE_URL/api/rounds/run` | `{"cadence":"weekly"}` |
+
+Send the header `x-run-secret` with the value of `RUN_SECRET` on both. Use `biweekly` for the other cadence. Manual Circles never run from a schedule; organizers use `/sip run`. A reminder body can add `"day":"Friday"` to name the pairing day; otherwise the app adds the Circle's lead days to today. A cadence run skips any Circle that already paired in the last 6 hours, so a double-fired workflow can't pair twice. Check that your workspace's web request step can send a custom header; I haven't verified that.
+
+You can try both calls locally: in the mock Slack, the **Scheduler** buttons stand in for the workflows.
+
 ## Environment variables & secrets
 
 Set these as **Secrets** in the Webflow Cloud environment (names only — no values in the repo):
