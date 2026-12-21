@@ -6,3 +6,7 @@ RUN_SECRET=
 APP_BASE_URL=http://localhost:3000
 # Local testing only (npm run test:local). A localhost URL for the fake Slack API. Leave unset in production.
 SLACK_API_URL=http://localhost:4010
+# Real-Slack testing (npm run slack:dev): app-level token with connections:write. Leave SLACK_API_URL unset.
+SLACK_APP_TOKEN=
+# Optional: only these channel IDs may use /sip (comma-separated).
+ALLOWED_CHANNEL_IDS=

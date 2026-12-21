@@ -2,12 +2,20 @@ import { buildMagicLink } from "@/lib/auth";
 import { addParticipant, circleByChannel, createCircle, participantsForUser } from "@/lib/db";
 import { afterAck, displayName, dm, respond, verifySlackSignature } from "@/lib/slack";
 import { slackCopy } from "@/lib/copy";
+import { getEnv } from "@/lib/env";
+
+/** Empty or unset = every channel. Otherwise only the listed channel IDs. */
+function channelAllowed(channelId: string) {
+  const list = (getEnv().ALLOWED_CHANNEL_IDS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  return list.length === 0 || list.includes(channelId);
+}
 
 type Cmd = { userId: string; userName: string; channelId: string; channelName: string; responseUrl: string; sub: string };
 
 async function handle(c: Cmd) {
   const say = (text: string, inChannel = false) => respond(c.responseUrl, text, inChannel);
   try {
+    if (!channelAllowed(c.channelId)) return say(slackCopy.notHere);
     switch (c.sub) {
       case "setup": {
         if (c.channelName === "directmessage" || c.channelId.startsWith("D")) return say(slackCopy.setupInChannel);

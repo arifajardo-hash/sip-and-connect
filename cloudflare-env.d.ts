@@ -12,4 +12,6 @@ interface CloudflareEnv {
   APP_BASE_URL: string;
   /** Local testing only: point Slack calls at a mock. Leave unset in production. */
   SLACK_API_URL?: string;
+  /** Optional comma-separated Slack channel IDs. When set, /sip only works in these channels (use while testing). */
+  ALLOWED_CHANNEL_IDS?: string;
 }

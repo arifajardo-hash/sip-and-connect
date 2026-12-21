@@ -30,6 +30,7 @@ export const slackCopy = {
   linkDm: (url: string) => `Here's your page: <${url}|Open my page>. It works once and runs out in 15 minutes.`,
   setupInChannel: "Run /sip setup in the channel you want to make a Circle.",
   alreadyCircle: "This channel is already a Circle. Type /sip join to pull up a chair.",
+  notHere: "Sip & Connect isn't switched on in this channel yet.",
   soon: "That one isn't open yet. For now, try /sip join or /sip me.",
   usage: "Here's what works: /sip setup (make this channel a Circle), /sip join (pull up a chair), /sip me (a fresh link to your page).",
   hiccup: "That didn't go through. Try the command again.",
