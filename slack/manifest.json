@@ -1,12 +1,12 @@
 {
   "display_information": {
-    "name": "Sip & Connect (dev)",
+    "name": "Sip and Connect (dev)",
     "description": "Random coffee-chat pairings for your Circle.",
     "background_color": "#1f5a4e"
   },
   "features": {
     "bot_user": {
-      "display_name": "Sip & Connect",
+      "display_name": "Sip n' Connect",
       "always_online": false
     },
     "slash_commands": [

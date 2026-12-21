@@ -1,4 +1,4 @@
-/* Stamped-ring monogram: initials in Bricolage inside a ring. A photo is optional. */
+/* Sticker monogram: initials in a thick-outlined circle. A photo is optional. */
 export function Avatar({ name, src, size = 48, tone = "poppy" }: { name: string; src?: string | null; size?: number; tone?: "poppy" | "pine" }) {
   const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join("");
   const style = { "--size": `${size}px` } as React.CSSProperties;

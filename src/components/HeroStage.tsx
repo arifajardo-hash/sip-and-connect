@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Card } from "./Card";
-import { CoffeeRing, RingBullet } from "./CoffeeRing";
+import { CoffeeRing } from "./CoffeeRing";
 import { Loader } from "./Loader";
 import { Swash } from "./Marginalia";
 import { MatchCard } from "./MatchCard";
@@ -25,20 +25,23 @@ function HowItWorks() {
       <h2>How a round works</h2>
       <div className="scatter" style={{ justifyContent: "center" }}>
         <Card tilt={-1.5} pin="pin" at={42} className="stack" style={{ width: 290 }}>
+          <span className="step-badge" aria-hidden="true">01</span>
           <Cup size={32} />
           <h3>Pull up a chair</h3>
           <p>Join your Circle from its Slack channel and write a line or two about you. That&apos;s the whole signup.</p>
         </Card>
         <Card tilt={1.2} pin="tape" tape="mist" tapeAngle={4} at={62} className="stack" style={{ width: 245, marginTop: 24 }}>
+          <span className="step-badge" aria-hidden="true">02</span>
           <Pair size={32} />
           <h3>Meet someone new</h3>
           <p>Each round we pair you with a Circle-mate and send a hello with a couple of things to get you started.</p>
         </Card>
         <Card tilt={-0.8} pin="tape" tape="honey" tapeAngle={-6} at={30} className="stack" style={{ width: 320, marginTop: 6 }}>
+          <span className="step-badge" aria-hidden="true">03</span>
           <TicketIcon size={32} />
           <h3>Pick your own time</h3>
           <p>Then we step back. You two find a slot that suits you both. Not this round? Skip it or pause, no explanation owed.</p>
-          <p className="small"><RingBullet /><Pause size={18} style={{ verticalAlign: -3 }} /> Pausing is always one tap.</p>
+          <span className="pill"><Pause size={18} /> Pausing is always one tap.</span>
         </Card>
       </div>
     </div>
@@ -52,9 +55,9 @@ function BrewACircle() {
         <h2>{ui.cta.startCircle}</h2>
         <p>Three steps, two minutes, no meeting about the meeting.</p>
         <ol className="steps">
-          <li>Add the Sip &amp; Connect bot to your channel.</li>
-          <li>Type <strong>/sip setup</strong>.</li>
-          <li>Ask people to type <strong>/sip join</strong>.</li>
+          <li><span>Add the Sip &amp; Connect bot to your channel.</span></li>
+          <li><span>Type <strong>/sip setup</strong>.</span></li>
+          <li><span>Ask people to type <strong>/sip join</strong>.</span></li>
         </ol>
       </div>
       <EmptyState tilt={1.5} title={ui.empty.circle.title} body={ui.empty.circle.body} />
@@ -117,11 +120,11 @@ export function HeroStage() {
   return (
     <>
       <section className="hero-top container stack">
-        <h1 className="hero-title">You two should talk.</h1>
-        <p style={{ fontSize: 19 }}>
+        <h1 className="hero-title pop" style={{ "--i": 0 } as React.CSSProperties}>You two should talk.</h1>
+        <p className="pop" style={{ fontSize: 19, "--i": 1 } as React.CSSProperties}>
           Sip &amp; Connect pairs you with someone in your Slack channel, says the first hello, then gets out of the way. You pick the time.
         </p>
-        <div className="row" style={{ gap: 16 }}>
+        <div className="row pop" style={{ gap: 16, "--i": 2 } as React.CSSProperties}>
           <div className="tabs" role="tablist" aria-label="Learn more">
             {TABS.map((t, i) => (
               <button

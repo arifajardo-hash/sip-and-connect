@@ -1,9 +1,9 @@
 import type { ComponentProps, CSSProperties } from "react";
 
 const TAPE = {
-  honey: "color-mix(in srgb, var(--honey) 62%, transparent)",
-  poppy: "color-mix(in srgb, var(--poppy) 55%, transparent)",
-  mist: "color-mix(in srgb, var(--kraft) 55%, var(--line))",
+  honey: "var(--honey)",
+  poppy: "var(--poppy)",
+  mist: "var(--mint)",
 } as const;
 
 type CardProps = {
