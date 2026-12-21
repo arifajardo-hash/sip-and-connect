@@ -41,6 +41,15 @@ Apply the D1 schema with `wrangler d1 migrations apply <DB>`. Local env vars go 
 4. **Open `/me` in a browser:** `npm run mint-link -- U12345` prints a working login link for that Slack user ID. The user needs a participant row first (join in Slack, or insert one with `npx wrangler d1 execute DB --local --command "..."`).
 5. **Closest to production:** `npm run preview` builds with OpenNext and runs on the Workers runtime.
 
+### Try it with a mock Slack (no Slack account or install)
+
+```bash
+npm run dev -- -p 3100     # terminal 1 (needs SLACK_API_URL=http://localhost:4010 in .dev.vars)
+npm run slack:mock         # terminal 2, then open http://localhost:4010
+```
+
+The mock plays the workspace. Pick a person and a channel, type `/sip setup`, `/sip join`, `/sip me`, and read the replies and DMs. Magic links in the DMs open your local app. **Reset local data** empties your local Circles and people (seed starters stay). It can't run at the same time as `npm run test:local`, since both use port 4010. To use real Slack instead, remove `SLACK_API_URL` and see `npm run slack:dev`.
+
 ## Environment variables & secrets
 
 Set these as **Secrets** in the Webflow Cloud environment (names only — no values in the repo):

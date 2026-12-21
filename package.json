@@ -12,6 +12,7 @@
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
     "test:local": "node scripts/test-local.mjs",
     "slack:dev": "node scripts/slack-dev.mjs",
+    "slack:mock": "node scripts/slack-mock.mjs",
     "mint-link": "node scripts/mint-link.mjs"
   },
   "dependencies": {
