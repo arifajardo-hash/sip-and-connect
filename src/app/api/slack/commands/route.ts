@@ -3,6 +3,8 @@ import { addParticipant, circleByChannel, createCircle, participantsForUser } fr
 import { afterAck, displayName, dm, respond, verifySlackSignature } from "@/lib/slack";
 import { slackCopy } from "@/lib/copy";
 import { getEnv } from "@/lib/env";
+import { isOrganizer, runRound } from "@/lib/rounds";
+import { ui } from "@/lib/copy";
 
 /** Empty or unset = every channel. Otherwise only the listed channel IDs. */
 function channelAllowed(channelId: string) {
@@ -34,7 +36,16 @@ async function handle(c: Cmd) {
         await dm(c.userId, slackCopy.linkDm(await buildMagicLink(c.userId, "/me")));
         return say(slackCopy.sentLink);
       }
-      case "history": case "feedback": case "wall": case "dashboard": case "pause": case "resume": case "run":
+      case "run": {
+        const circle = await circleByChannel(c.channelId);
+        if (!circle) return say(slackCopy.noCircle);
+        if (!isOrganizer(circle, c.userId)) return say(ui.errors.notOrganizer);
+        await say(slackCopy.runWorking);
+        const r = await runRound(circle.id, { force: true });
+        if (r.status === "paired") return say(slackCopy.roundMade(r.pairs, r.people), true);
+        return say(r.status === "paused" ? slackCopy.circlePaused : slackCopy.notEnough);
+      }
+      case "history": case "feedback": case "wall": case "dashboard": case "pause": case "resume":
         return say(slackCopy.soon);
       default:
         return say(slackCopy.usage);

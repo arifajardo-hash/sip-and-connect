@@ -11,6 +11,10 @@ export const slackCopy = {
   /** Match DM. For a trio, pass both partners. */
   match: (partners: string[]) =>
     `You've been paired with ${list(partners)} this round. Here's a bit about them and a couple of things to get going. Find a time that suits you ${partners.length > 1 ? "all" : "both"}.`,
+  /** Shared pair message. `mentions` are Slack mentions like <@U123>. */
+  matchGroup: (mentions: string[]) =>
+    `${list(mentions)}, you've been paired this round. Here's a bit about each of you and a couple of things to get going. Find a time that suits you ${mentions.length > 2 ? "all" : "both"}.`,
+  noIntro: "Hasn't added a line yet. A simple hello works.",
   starterHeading: "A couple of things to get going",
   /** Pre-round reminder. `day` is e.g. "Friday". */
   reminder: (day: string) => `Next round pairs ${day}. You're in — want to sit this one out or pause for a while?`,
@@ -32,7 +36,11 @@ export const slackCopy = {
   alreadyCircle: "This channel is already a Circle. Type /sip join to pull up a chair.",
   notHere: "Sip & Connect isn't switched on in this channel yet.",
   soon: "That one isn't open yet. For now, try /sip join or /sip me.",
-  usage: "Here's what works: /sip setup (make this channel a Circle), /sip join (pull up a chair), /sip me (a fresh link to your page).",
+  usage: "Here's what works: /sip setup (make this channel a Circle), /sip join (pull up a chair), /sip me (a fresh link to your page), /sip run (organizers: pair up a round now).",
+  runWorking: "Pairing now. Give it a moment.",
+  roundMade: (pairs: number, people: number) => `A new round is paired: ${people} people in ${pairs} ${pairs === 1 ? "group" : "groups"}. Check your DMs.`,
+  notEnough: "A round needs at least two people. Ask others to type /sip join, or check who's paused or sitting this one out.",
+  circlePaused: "This Circle is paused, so no rounds run.",
   hiccup: "That didn't go through. Try the command again.",
   noCircle: "This channel doesn't have a Circle yet. Ask an organizer to run /sip setup here first.",
   circleCreated: (name: string) => `${name} is a Circle now. Anyone here can type /sip join.`,

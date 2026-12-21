@@ -57,6 +57,17 @@ export async function dm(userId: string, text: string): Promise<void> {
   await api("chat.postMessage", { channel: channel.id, text });
 }
 
+/** Open one group DM with everyone and post to it. Throws if Slack won't open it, so callers can fall back. */
+export async function dmGroup(userIds: string[], text: string): Promise<void> {
+  const { channel } = await api<{ channel: { id: string } }>("conversations.open", { users: userIds.join(",") });
+  await api("chat.postMessage", { channel: channel.id, text });
+}
+
+/** Slack mrkdwn treats & < > as markup. Escape anything a person typed before it goes into a message. */
+export function slackEscape(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
 export async function postToChannel(channel: string, text: string): Promise<void> {
   await api("chat.postMessage", { channel, text });
 }
