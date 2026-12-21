@@ -53,7 +53,22 @@ async function handle(c: Cmd) {
         await updateParticipant(mine.id, { status: c.sub === "pause" ? "paused" : "active" });
         return say(c.sub === "pause" ? slackCopy.paused : slackCopy.resumed);
       }
-      case "history": case "feedback": case "wall": case "dashboard":
+      case "history": case "feedback": {
+        // Anyone in Slack can send product feedback. History needs a Circle: it's your own rounds.
+        if (c.sub === "history" && !(await participantsForUser(c.userId)).length) return say(slackCopy.noParticipant);
+        await dm(c.userId, slackCopy.linkDm(await buildMagicLink(c.userId, `/${c.sub}`)));
+        return say(slackCopy.sentLink);
+      }
+      case "wall": {
+        const circle = await circleByChannel(c.channelId);
+        const mine = await participantsForUser(c.userId);
+        // In a Circle's channel: that Circle's wall. Anywhere else: your only Circle, if you have exactly one.
+        const target = circle ? mine.find((p) => p.circle_id === circle.id) : mine.length === 1 ? mine[0] : undefined;
+        if (!target) return say(circle ? slackCopy.wallNotMember : mine.length ? slackCopy.noCircle : slackCopy.noParticipant);
+        await dm(c.userId, slackCopy.linkDm(await buildMagicLink(c.userId, `/wall/${target.circle_id}`)));
+        return say(slackCopy.sentLink);
+      }
+      case "dashboard":
         return say(slackCopy.soon);
       default:
         return say(slackCopy.usage);

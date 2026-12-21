@@ -105,7 +105,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (path.startsWith("/hooks/resp/")) {
       const p = pending.get(path.split("/").pop());
-      if (p && body.replace_original) { const m = messages.find((x) => x.id === p.msgId); if (m) { m.text = body.text; delete m.blocks; rev++; } }
+      if (p && body.replace_original) { const m = messages.find((x) => x.id === p.msgId); if (m) { m.text = body.text; if (body.blocks) m.blocks = body.blocks; else delete m.blocks; rev++; } }
       else if (p) add(body.response_type === "in_channel" ? { channel: p.channel, kind: "bot", text: body.text } : { channel: p.channel, to: p.user, kind: "bot", text: body.text });
       return send(res, { ok: true });
     }
@@ -124,7 +124,7 @@ const server = http.createServer(async (req, res) => {
     if (path === "/_scheduler") {
       // Stands in for a scheduled Slack Workflow: calls the app's run/remind route with the shared secret.
       const ch = channels.find((x) => x.id === body.channel);
-      if (!ch || !["remind", "run"].includes(body.kind)) return send(res, { ok: false }, 400);
+      if (!ch || !["remind", "run", "feedback"].includes(body.kind)) return send(res, { ok: false }, 400);
       try {
         const out = JSON.parse(execSync(`npx wrangler d1 execute DB --local --json --command "SELECT id FROM circles WHERE slack_channel_id='${ch.id}'"`, { cwd: root, stdio: ["ignore", "pipe", "ignore"] }).toString());
         const circleId = out[0]?.results?.[0]?.id;
@@ -132,7 +132,7 @@ const server = http.createServer(async (req, res) => {
         const r = await fetch(`${APP}/api/rounds/${body.kind}`, { method: "POST", headers: { "content-type": "application/json", "x-run-secret": env.RUN_SECRET || "" }, body: JSON.stringify({ circleId }) });
         const j = await r.json().catch(() => ({}));
         const x = j.results?.[0];
-        add({ channel: ch.id, kind: "sys", text: r.status !== 200 ? `Scheduler: the app answered ${r.status}.` : body.kind === "remind" ? `Scheduler: reminders sent to ${x?.sent ?? 0} people (status: ${x?.status}).` : `Scheduler: round ${x?.status}${x?.pairs ? `, ${x.pairs} groups, ${x.people} people` : ""}.` });
+        add({ channel: ch.id, kind: "sys", text: r.status !== 200 ? `Scheduler: the app answered ${r.status}.` : body.kind === "remind" ? `Scheduler: reminders sent to ${x?.sent ?? 0} people (status: ${x?.status}).` : body.kind === "feedback" ? `Scheduler: feedback asked of ${x?.sent ?? 0} people in ${x?.pairs ?? 0} groups (status: ${x?.status}).` : `Scheduler: round ${x?.status}${x?.pairs ? `, ${x.pairs} groups, ${x.people} people` : ""}.` });
       } catch (e) { add({ channel: ch.id, kind: "sys", text: "Scheduler: couldn't reach the app." }); }
       return send(res, { ok: true });
     }
@@ -174,7 +174,7 @@ const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>
 form{display:flex;gap:8px;padding:12px 18px;border-top:2.5px solid #2e2620;background:#fffbf2}
 form input{flex:1;font:inherit;padding:10px 14px;border:2.5px solid #2e2620;border-radius:999px;background:#fffbf2}
 form button,.chip{font:inherit;font-weight:700;border:2.5px solid #2e2620;border-radius:999px;background:#e07a52;padding:8px 18px;cursor:pointer}
-.sys .txt{font-style:italic;opacity:.7}.act{margin-top:6px;display:flex;gap:8px;flex-wrap:wrap}.act button{font:inherit;font-weight:700;font-size:14px;border:2px solid #2e2620;border-radius:8px;background:#fffbf2;padding:5px 12px;cursor:pointer}
+.sys .txt{font-style:italic;opacity:.7}.ctx{font-size:13px;opacity:.7;margin-top:4px}.act{margin-top:6px;display:flex;gap:8px;flex-wrap:wrap}.act button{font:inherit;font-weight:700;font-size:14px;border:2px solid #2e2620;border-radius:8px;background:#fffbf2;padding:5px 12px;cursor:pointer}
 .chips{display:flex;gap:6px;padding:0 18px 12px;background:#fffbf2;flex-wrap:wrap}.chip{background:#fffbf2;padding:4px 12px;font-size:13px}
 </style></head><body>
 <div class="banner"><span><b>Mock Slack</b>. Local only. Nothing here reaches real Slack.</span><span><button id="rc">Clear chat</button> <button id="rd">Reset local data</button></span></div>
@@ -229,11 +229,11 @@ function render(){
     var body=document.createElement("div"),nm=document.createElement("div");nm.className="name";nm.textContent=m.kind==="bot"?"Sip n' Connect":m.kind==="sys"?"Scheduler (stands in for a Slack Workflow)":uname(m.from);
     if(m.to&&!m.members&&!isDm){var o=document.createElement("span");o.className="only";o.textContent="Only visible to you";nm.appendChild(o)}
     var tx=document.createElement("div");tx.className="txt";fill(tx,m.text||"");body.appendChild(nm);body.appendChild(tx);
-    if(m.blocks){var ab=m.blocks.filter(function(b){return b.type==="actions"})[0];if(ab){var ar=document.createElement("div");ar.className="act";ab.elements.forEach(function(el){var bt=document.createElement("button");bt.textContent=el.text.text;bt.onclick=function(){post("/_action",{id:m.id,user:user,action_id:el.action_id,value:el.value})};ar.appendChild(bt)});body.appendChild(ar)}}row.appendChild(av);row.appendChild(body);box.appendChild(row);
+    if(m.blocks){m.blocks.forEach(function(b){if(b.type==="section"||b.type==="context"){var t=b.type==="section"?b.text.text:b.elements.map(function(e){return e.text}).join(" ");if(m.blocks.indexOf(b)===0&&t===m.text)return;var d=document.createElement("div");d.className=b.type==="context"?"txt ctx":"txt";fill(d,t);body.appendChild(d)}else if(b.type==="actions"){var ar=document.createElement("div");ar.className="act";b.elements.forEach(function(el){var bt=document.createElement("button");bt.textContent=el.text.text;bt.onclick=function(){post("/_action",{id:m.id,user:user,action_id:el.action_id,value:el.value})};ar.appendChild(bt)});body.appendChild(ar)}})}row.appendChild(av);row.appendChild(body);box.appendChild(row);
   });
   box.scrollTop=box.scrollHeight;
-  var ch=$("chips");ch.innerHTML="";["/sip setup","/sip join","/sip me","/sip pause","/sip resume","/sip run"].forEach(function(t){var b=document.createElement("button");b.type="button";b.className="chip";b.textContent=t;b.onclick=function(){send(t)};ch.appendChild(b)});
-  if(!isDmChan(chan)){[["Scheduler: send reminders","remind"],["Scheduler: pair now","run"]].forEach(function(x){var b=document.createElement("button");b.type="button";b.className="chip";b.textContent=x[0];b.onclick=function(){post("/_scheduler",{kind:x[1],channel:chan})};ch.appendChild(b)})}
+  var ch=$("chips");ch.innerHTML="";["/sip setup","/sip join","/sip me","/sip pause","/sip resume","/sip run","/sip history","/sip feedback","/sip wall"].forEach(function(t){var b=document.createElement("button");b.type="button";b.className="chip";b.textContent=t;b.onclick=function(){send(t)};ch.appendChild(b)});
+  if(!isDmChan(chan)){[["Scheduler: send reminders","remind"],["Scheduler: pair now","run"],["Scheduler: ask for feedback","feedback"]].forEach(function(x){var b=document.createElement("button");b.type="button";b.className="chip";b.textContent=x[0];b.onclick=function(){post("/_scheduler",{kind:x[1],channel:chan})};ch.appendChild(b)})}
 }
 function send(t){if(isDmView()){S.messages.push({id:1e12,channel:chan,to:user,kind:"bot",text:"Slash commands work in channels. Pick a channel first.",ts:0});sig="";render();return}post("/_cmd",{user:user,channel:chan,text:t})}
 function isDmView(){return isDmChan(chan)}

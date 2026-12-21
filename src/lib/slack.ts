@@ -83,11 +83,11 @@ function allowedResponseUrl(url: string): boolean {
 }
 
 /** Reply through a response_url. `replace` swaps out the message a button was on (and its buttons). */
-export async function respond(responseUrl: string, text: string, inChannel = false, replace = false): Promise<void> {
+export async function respond(responseUrl: string, text: string, inChannel = false, replace = false, blocks?: unknown[]): Promise<void> {
   if (!allowedResponseUrl(responseUrl)) return;
   await fetch(responseUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(replace ? { replace_original: true, text } : { response_type: inChannel ? "in_channel" : "ephemeral", text }),
+    body: JSON.stringify(replace ? { replace_original: true, text, ...(blocks ? { blocks } : {}) } : { response_type: inChannel ? "in_channel" : "ephemeral", text }),
   });
 }

@@ -52,14 +52,15 @@ The mock plays the workspace. Pick a person and a channel, type `/sip setup`, `/
 
 ## Scheduling (Slack Workflows)
 
-Webflow Cloud has no cron, so scheduled Slack Workflows call the app. Make two workflows per cadence in Workflow Builder, each with a schedule trigger and a "Send a web request" step:
+Webflow Cloud has no cron, so scheduled Slack Workflows call the app. Make three workflows per cadence in Workflow Builder, each with a schedule trigger and a "Send a web request" step:
 
 | Workflow | When | POST to | Body |
 |----------|------|---------|------|
 | Reminder | `reminder_lead_days` (default 2) before pairing | `APP_BASE_URL/api/rounds/remind` | `{"cadence":"weekly"}` |
 | Pairing | the pairing time | `APP_BASE_URL/api/rounds/run` | `{"cadence":"weekly"}` |
+| Feedback | a day or two after pairing | `APP_BASE_URL/api/rounds/feedback` | `{"cadence":"weekly"}` |
 
-Send the header `x-run-secret` with the value of `RUN_SECRET` on both. Use `biweekly` for the other cadence. Manual Circles never run from a schedule; organizers use `/sip run`. A reminder body can add `"day":"Friday"` to name the pairing day; otherwise the app adds the Circle's lead days to today. A cadence run skips any Circle that already paired in the last 6 hours, so a double-fired workflow can't pair twice. Check that your workspace's web request step can send a custom header; I haven't verified that.
+The feedback workflow DMs each person in the Circle's latest round "did you connect?", a 1-5 rating and a vote on each starter. Each pair is asked once, so a double-fired workflow is harmless. Send the header `x-run-secret` with the value of `RUN_SECRET` on every one. Use `biweekly` for the other cadence. Manual Circles never run from a schedule; organizers use `/sip run`. A reminder body can add `"day":"Friday"` to name the pairing day; otherwise the app adds the Circle's lead days to today. A cadence run skips any Circle that already paired in the last 6 hours, so a double-fired workflow can't pair twice. Check that your workspace's web request step can send a custom header; I haven't verified that.
 
 You can try both calls locally: in the mock Slack, the **Scheduler** buttons stand in for the workflows.
 

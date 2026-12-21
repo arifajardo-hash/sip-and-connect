@@ -105,7 +105,7 @@ try {
   // More commands
   o = await cmd("U2", CH, "me"); ok("/sip me DMs a fresh link", o.log.some((l) => l.url.endsWith("chat.postMessage") && /verify/.test(l.body.text)));
   o = await cmd("U9", CH, "me"); ok("/sip me for a non-member says join first", says(o, /join/));
-  o = await cmd("U2", CH, "wall"); ok("unfinished commands answer plainly", says(o, /isn't open yet/));
+  o = await cmd("U2", CH, "dashboard"); ok("unfinished commands answer plainly", says(o, /isn't open yet/));
 
   // ---- Phase 5: pairing ----
   const { matchPeople, pickStarters } = await import("../src/lib/pairing.ts");
@@ -214,12 +214,130 @@ try {
   o = await cmd("UT1", CHT, "run", "trio-test"); ok("a round with fewer than two people says so", says(o, /at least two/));
   sql(`UPDATE circles SET status='paused' WHERE id='${TC}'`);
   o = await cmd("UT1", CHT, "run", "trio-test"); ok("a paused Circle does not run", says(o, /paused/));
+
+  // ---- Phase 7: feedback, votes, wall ----
+  const CHF = CH + "F", FN = "feedback-test";
+  const sessionFor = async (user, what, ch = CHF, name = FN) => {
+    const out = await cmd(user, ch, what, name);
+    const m = out.log.find((l) => l.url.endsWith("chat.postMessage"))?.body.text.match(/<(.+?)\|/);
+    if (!m) return null;
+    return (await rfetch(m[1], { redirect: "manual" })).headers.get("set-cookie")?.split(";")[0] ?? null;
+  };
+  await cmd("UF1", CHF, "setup", FN);
+  for (const u of ["UF1", "UF2", "UF3", "UF4"]) await cmd(u, CHF, "join", FN);
+  const FC = circleId(CHF);
+  sql(`UPDATE participants SET intro='I roast my own coffee' WHERE circle_id='${FC}'`);
+  await (await run({ circleId: FC }, RS)).json();
+  const fpairs = sql(`SELECT id, member_a_id a, member_b_id b FROM pairs WHERE circle_id='${FC}'`);
+  const fslack = (pid) => sql(`SELECT slack_user_id u FROM participants WHERE id='${pid}'`)[0].u;
+  const P1 = fpairs[0], M1 = fslack(P1.a), M2 = fslack(P1.b);
+  const outsider = ["UF1", "UF2", "UF3", "UF4"].find((u) => u !== M1 && u !== M2);
+
+  const fb = (body, headers = {}) => rfetch(BASE + "/api/rounds/feedback", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  ok("feedback route without the secret is 401", (await fb({ circleId: FC })).status === 401);
+  ok("feedback route for a manual cadence is refused", (await fb({ cadence: "manual" }, RS)).status === 400);
+  log.length = 0;
+  j = await (await fb({ circleId: FC }, RS)).json();
+  const asks = log.filter((l) => l.url.endsWith("chat.postMessage") && l.body.blocks);
+  ok("feedback is asked of all four people, once per pair", j.results[0].status === "asked" && j.results[0].pairs === 2 && j.results[0].sent === 4 && asks.length === 4, JSON.stringify(j.results[0]));
+  const ids = (l) => l.body.blocks.filter((b) => b.type === "actions").flatMap((b) => b.elements.map((e) => e.action_id));
+  ok("the ask has connect buttons, 1-5 ratings and a vote on each starter", asks.every((l) => ["fb_connected", "fb_not_yet", "fb_rate_1", "fb_rate_5"].every((x) => ids(l).includes(x)) && ids(l).filter((x) => x === "vote_up").length === 2));
+  ok("the ask names the partner and not a verdict", asks.every((l) => /manage to connect/.test(l.body.text)));
+  log.length = 0;
+  j = await (await fb({ circleId: FC }, RS)).json();
+  ok("a second call asks nobody again", j.results[0].status === "nothing_due" && !log.some((l) => l.url.endsWith("chat.postMessage")), JSON.stringify(j.results[0]));
+
+  let a2 = await act(M1, "fb_connected", P1.id);
+  const pr = () => sql(`SELECT status s, value_rating r FROM pairs WHERE id='${P1.id}'`)[0];
+  ok("We connected sets the pair status and refreshes the message", pr().s === "connected" && a2.hook?.replace_original === true && Array.isArray(a2.hook.blocks) && /connected/.test(JSON.stringify(a2.hook.blocks)), JSON.stringify(a2.hook)?.slice(0, 200));
+  a2 = await act(M1, "fb_rate_4", P1.id);
+  ok("a 1-5 rating is saved on the pair", pr().r === 4);
+  a2 = await act(M2, "fb_not_yet", P1.id);
+  ok("Not yet sets not_yet", pr().s === "not_yet");
+  a2 = await act(M1, "fb_rate_9", P1.id);
+  ok("a rating outside 1-5 is ignored", pr().r === 4);
+  a2 = await act(outsider, "fb_connected", P1.id);
+  ok("someone outside the pair can't answer for it", pr().s === "not_yet" && !a2.hook);
+  const starterOf = sql(`SELECT starter_id s FROM pair_starters WHERE pair_id='${P1.id}' ORDER BY starter_id`);
+  const S1 = starterOf[0].s;
+  const score = (id) => sql(`SELECT score FROM conversation_starters WHERE id='${id}'`)[0].score;
+  const base = score(S1);
+  await act(M1, "vote_up", `${P1.id}|${S1}`);
+  ok("a starter vote is recorded and moves the score", score(S1) === base + 1);
+  await act(M1, "vote_up", `${P1.id}|${S1}`);
+  ok("voting twice counts once", score(S1) === base + 1);
+  await act(M2, "vote_down", `${P1.id}|${S1}`);
+  ok("another person's vote adds to the score", score(S1) === base);
+  await act(M1, "vote_down", `${P1.id}|${S1}`);
+  ok("changing a vote recomputes the score", score(S1) === base - 2);
+  const notSent = sql(`SELECT id FROM conversation_starters WHERE id NOT IN (SELECT starter_id FROM pair_starters WHERE pair_id='${P1.id}') LIMIT 1`)[0].id;
+  await act(M1, "vote_up", `${P1.id}|${notSent}`);
+  ok("a starter that wasn't sent with the pair can't be voted on", score(notSent) === sql(`SELECT score FROM conversation_starters WHERE id='${notSent}'`)[0].score && sql(`SELECT count(*) n FROM starter_votes WHERE starter_id='${notSent}'`)[0].n === 0);
+
+  // product feedback, history, web vote
+  const ck = await sessionFor(M1, "feedback");
+  ok("/sip feedback DMs a login link", !!ck);
+  const postJson = (path, b, c) => rfetch(BASE + path, { method: "POST", headers: { "content-type": "application/json", ...(c ? { cookie: c } : {}) }, body: JSON.stringify(b) });
+  ok("feedback without a session is 401", (await postJson("/api/feedback", { kind: "bug", text: "x" })).status === 401);
+  ok("feedback with a bad kind is 400", (await postJson("/api/feedback", { kind: "meh", text: "x" }, ck)).status === 400);
+  ok("empty feedback is 400", (await postJson("/api/feedback", { kind: "bug", text: "   " }, ck)).status === 400);
+  ok("feedback is saved from the session identity", (await postJson("/api/feedback", { kind: "product_idea", text: "Let me pick my day", from_slack_id: "UEVIL" }, ck)).status === 201
+    && sql(`SELECT from_slack_id f, status s FROM feedback WHERE text='Let me pick my day'`).every((x) => x.f === M1 && x.s === "new"));
+  ok("/feedback page renders", (await (await rfetch(BASE + "/feedback", { headers: { cookie: ck } })).text()).includes("Got an idea"));
+  const ch2 = await sessionFor(M1, "history");
+  const hist = await (await rfetch(BASE + "/history", { headers: { cookie: ch2 } })).text();
+  ok("/history shows your own round and starters", /Good one/.test(hist) && hist.includes(S1));
+  const hist2 = await (await rfetch(BASE + "/history", { headers: { cookie: await sessionFor(outsider, "history") } })).text();
+  ok("/history doesn't show someone else's pair starters", !hist2.includes(S1) );
+  ok("web vote works for a starter you were sent", (await postJson("/api/starters/vote", { starterId: S1, value: 1 }, ch2)).status === 200 && score(S1) === base);
+  ok("web vote for a starter you weren't sent is 403", (await postJson("/api/starters/vote", { starterId: notSent, value: 1 }, ch2)).status === 403);
+  ok("web vote with a bad value is 400", (await postJson("/api/starters/vote", { starterId: S1, value: 5 }, ch2)).status === 400);
+
+  // wall
+  const cw = await sessionFor(M1, "wall");
+  const co = await sessionFor("UOUT", "wall", CH + "X", "elsewhere");
+  ok("/sip wall DMs a link for members", !!cw);
+  ok("/sip wall for a non-member gets no link", co === null);
+  const wallPage = await (await rfetch(BASE + `/wall/${FC}`, { headers: { cookie: cw } })).text();
+  ok("the wall page renders for a member", wallPage.includes("feedback-test"));
+  const ck2 = await sessionFor("UOUT2", "feedback", CH + "X", "elsewhere");
+  ok("the wall page is closed to non-members", (await (await rfetch(BASE + `/wall/${FC}`, { headers: { cookie: ck2 } })).text()).includes("for members"));
+  const form = (fields, file) => { const f = new FormData(); for (const [k, v] of Object.entries(fields)) f.set(k, v); if (file) f.set("photo", file); return f; };
+  const wpost = (f, c = cw) => rfetch(BASE + "/api/wall", { method: "POST", headers: c ? { cookie: c } : {}, body: f });
+  ok("a wall post needs a session", (await wpost(form({ circleId: FC, type: "highlight", text: "hi" }), null)).status === 401);
+  ok("a non-member can't post", (await wpost(form({ circleId: FC, type: "highlight", text: "hi" }), ck2)).status === 403);
+  ok("an empty highlight is rejected", (await wpost(form({ circleId: FC, type: "highlight", text: "" }))).status === 400);
+  ok("a highlight posts", (await wpost(form({ circleId: FC, type: "highlight", text: "We shipped the thing" }))).status === 201);
+  ok("a question can join the starters", (await wpost(form({ circleId: FC, type: "question", text: "What would you cook for a stranger?", asStarter: "on" }))).status === 201
+    && sql(`SELECT source s, circle_id c, author_slack_id a FROM conversation_starters WHERE text='What would you cook for a stranger?'`).every((x) => x.s === "community" && x.c === FC && x.a === M1));
+  const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137]);
+  let up = await wpost(form({ circleId: FC, type: "photo", text: "Our setup" }, new File([png], "a.png", { type: "image/png" })));
+  const upj = await up.json().catch(() => ({}));
+  ok("a PNG uploads to R2", up.status === 201 && !!upj.id, JSON.stringify(upj));
+  const img = await rfetch(BASE + `/api/wall/image/${upj.id}`, { headers: { cookie: cw } });
+  const imgBytes = new Uint8Array(await img.arrayBuffer());
+  ok("the photo is served back with its type", img.status === 200 && img.headers.get("content-type") === "image/png" && img.headers.get("x-content-type-options") === "nosniff" && imgBytes.length === png.length);
+  ok("the photo isn't served without a session", (await rfetch(BASE + `/api/wall/image/${upj.id}`)).status === 401);
+  ok("the photo isn't served to a non-member", (await rfetch(BASE + `/api/wall/image/${upj.id}`, { headers: { cookie: ck2 } })).status === 404);
+  ok("a text file named .png is rejected", (await wpost(form({ circleId: FC, type: "photo" }, new File([new TextEncoder().encode("not an image at all")], "a.png", { type: "image/png" })))).status === 415);
+  ok("a non-image type is rejected", (await wpost(form({ circleId: FC, type: "photo" }, new File([png], "a.gif", { type: "image/gif" })))).status === 415);
+  ok("a PNG labelled as JPEG is rejected", (await wpost(form({ circleId: FC, type: "photo" }, new File([png], "a.jpg", { type: "image/jpeg" })))).status === 415);
+  const big = new Uint8Array(5 * 1024 * 1024 + 10); big.set(png);
+  ok("an oversize photo is rejected", (await wpost(form({ circleId: FC, type: "photo" }, new File([big], "big.png", { type: "image/png" })))).status === 413);
+  ok("the page lists the posts", (await (await rfetch(BASE + `/wall/${FC}`, { headers: { cookie: cw } })).text()).includes("We shipped the thing"));
+  ok("someone else can't take down your post", (await postJson("/api/wall", { hide: upj.id }, await sessionFor(M2, "wall"))).status === 403);
+  ok("you can take down your own photo, and it's gone", (await postJson("/api/wall", { hide: upj.id }, cw)).status === 200 && (await rfetch(BASE + `/api/wall/image/${upj.id}`, { headers: { cookie: cw } })).status === 404);
 } catch (e) {
   console.error("\n" + (e instanceof Error ? e.message : e));
   failed++;
 } finally {
   try {
-    for (const c of [CH, CH + "R", CH + "T"]) {
+    sql("DELETE FROM starter_votes WHERE starter_id NOT IN (SELECT id FROM conversation_starters WHERE source='seed') OR slack_user_id LIKE 'UF%' OR slack_user_id LIKE 'UR%'");
+    sql("DELETE FROM feedback WHERE text='Let me pick my day'");
+    sql("DELETE FROM conversation_starters WHERE source='community' AND circle_id IN (SELECT id FROM circles WHERE slack_channel_id LIKE 'CTEST%')");
+    sql("DELETE FROM circle_wall WHERE circle_id IN (SELECT id FROM circles WHERE slack_channel_id LIKE 'CTEST%')");
+    sql("UPDATE conversation_starters SET score = COALESCE((SELECT SUM(value) FROM starter_votes v WHERE v.starter_id = conversation_starters.id), 0)");
+    for (const c of [CH, CH + "R", CH + "T", CH + "F"]) {
       const cid = `(SELECT id FROM circles WHERE slack_channel_id='${c}')`;
       sql(`DELETE FROM pair_starters WHERE pair_id IN (SELECT id FROM pairs WHERE circle_id IN ${cid})`);
       sql(`DELETE FROM pairs WHERE circle_id IN ${cid}`);
