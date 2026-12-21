@@ -370,19 +370,91 @@ try {
   uj = await (await upd({ circleId: FC, runRound: true }, dOrg)).json();
   ok("an organizer can run a round from the dashboard", uj.round?.status === "paired" && sql(`SELECT count(*) n FROM rounds WHERE circle_id='${FC}'`)[0].n === before + 1, JSON.stringify(uj));
   ok("a non-organizer can't run a round", (await upd({ circleId: FC, runRound: true }, dMem)).status === 403);
+
+  // ---- Phase 9: seed data and two Circles, end to end ----
+  const seed = sql("SELECT count(*) n, sum(active) a FROM conversation_starters WHERE source='seed'")[0];
+  ok("30 seed starters are loaded and active", seed.n >= 30 && seed.a === seed.n, JSON.stringify(seed));
+  ok("one starter asks for a question for the whole Circle", sql("SELECT count(*) n FROM conversation_starters WHERE source='seed' AND text LIKE '%whole Circle%'")[0].n >= 1);
+
+  const CHA = CH + "A", CHB = CH + "B";
+  const A = ["UEA1", "UEA2", "UEA3", "UEA4", "UEX"], B = ["UEB1", "UEB2", "UEB3", "UEB4", "UEX"]; // UEX is in both Circles
+  await cmd("UEA1", CHA, "setup", "circle-a"); await cmd("UEB1", CHB, "setup", "circle-b");
+  for (const u of A.slice(1)) await cmd(u, CHA, "join", "circle-a");
+  await cmd("UEA1", CHA, "join", "circle-a");
+  for (const u of B.slice(1)) await cmd(u, CHB, "join", "circle-b");
+  await cmd("UEB1", CHB, "join", "circle-b");
+  const IA = circleId(CHA), IB = circleId(CHB);
+  const count = (id) => sql(`SELECT count(*) n FROM participants WHERE circle_id='${id}'`)[0].n;
+  ok("two Circles, five people each, one person in both", count(IA) === 5 && count(IB) === 5 && sql("SELECT count(*) n FROM participants WHERE slack_user_id='UEX'")[0].n === 2);
+  sql(`UPDATE participants SET intro='Loves a slow morning' WHERE circle_id IN ('${IA}','${IB}')`);
+
+  // A community question in Circle A joins A's starters only.
+  const wa = await sessionFor("UEA2", "wall", CHA, "circle-a");
+  const qf = new FormData(); qf.set("circleId", IA); qf.set("type", "question"); qf.set("text", "Which book would you hand to a stranger?"); qf.set("asStarter", "on");
+  ok("a community question is posted in Circle A", (await rfetch(BASE + "/api/wall", { method: "POST", headers: { cookie: wa }, body: qf })).status === 201);
+  const cs = sql(`SELECT id FROM conversation_starters WHERE text='Which book would you hand to a stranger?'`)[0].id;
+
+  // Reminders, then a round in each Circle.
+  log.length = 0;
+  const ra = await (await remind({ circleId: IA, day: "Friday" }, RS)).json(); const rb = await (await remind({ circleId: IB, day: "Friday" }, RS)).json();
+  ok("reminders go to everyone in both Circles", ra.results[0].sent === 5 && rb.results[0].sent === 5, JSON.stringify([ra, rb]));
+  log.length = 0;
+  const x1 = await (await run({ circleId: IA }, RS)).json(); const x2 = await (await run({ circleId: IB }, RS)).json();
+  ok("both Circles pair, as a pair and a trio", x1.results[0].status === "paired" && x2.results[0].status === "paired" && x1.results[0].pairs === 2 && x2.results[0].pairs === 2, JSON.stringify([x1, x2]));
+  const matches = log.filter((l) => l.url.endsWith("chat.postMessage") && /paired with/.test(l.body.text || ""));
+  ok("everyone got their own DM: 10 people, no group chats", matches.length === 10 && !log.some((l) => l.url.endsWith("conversations.open") && String(l.body.users).includes(",")), String(matches.length));
+  ok("every match DM has an intro and exactly two starters", matches.every((l) => /Loves a slow morning/.test(l.body.text) && (l.body.text.match(/^• /gm) || []).length === 2));
+
+  const groupsOf = (id) => sql(`SELECT id, member_a_id a, member_b_id b, member_c_id c FROM pairs WHERE circle_id='${id}'`);
+  const circleOf = (pid) => sql(`SELECT circle_id c FROM participants WHERE id='${pid}'`)[0].c;
+  const sameCircle = (id) => groupsOf(id).every((g) => [g.a, g.b, g.c].filter(Boolean).every((m) => circleOf(m) === id));
+  ok("nobody is paired outside their own Circle", sameCircle(IA) && sameCircle(IB));
+  const seen = (id) => groupsOf(id).flatMap((g) => [g.a, g.b, g.c].filter(Boolean));
+  ok("each person is in exactly one group per Circle", new Set(seen(IA)).size === 5 && seen(IA).length === 5 && new Set(seen(IB)).size === 5 && seen(IB).length === 5);
+  ok("the shared person is paired once in each Circle", sql(`SELECT count(*) n FROM pairs p JOIN participants x ON x.id IN (p.member_a_id, p.member_b_id, p.member_c_id) WHERE x.slack_user_id='UEX'`)[0].n === 2);
+  ok("every group has two starters", groupsOf(IA).concat(groupsOf(IB)).every((g) => sql(`SELECT count(*) n FROM pair_starters WHERE pair_id='${g.id}'`)[0].n === 2));
+  ok("Circle A's own question never reaches Circle B", sql(`SELECT count(*) n FROM pair_starters ps JOIN pairs p ON p.id = ps.pair_id WHERE ps.starter_id='${cs}' AND p.circle_id='${IB}'`)[0].n === 0);
+
+  // Feedback and votes in both Circles.
+  log.length = 0;
+  const fa = await (await fb({ circleId: IA }, RS)).json(); const fbb = await (await fb({ circleId: IB }, RS)).json();
+  ok("feedback is asked in both Circles", fa.results[0].sent === 5 && fbb.results[0].sent === 5, JSON.stringify([fa, fbb]));
+  const gA = groupsOf(IA)[0], uA = sql(`SELECT slack_user_id u FROM participants WHERE id='${gA.a}'`)[0].u;
+  await act(uA, "fb_connected", gA.id); await act(uA, "fb_rate_5", gA.id);
+  const stA = sql(`SELECT starter_id s FROM pair_starters WHERE pair_id='${gA.id}'`)[0].s;
+  const sc0 = score(stA); await act(uA, "vote_up", `${gA.id}|${stA}`);
+  ok("an answer in Circle A lands on A's pair and moves the score", sql(`SELECT status s, value_rating r FROM pairs WHERE id='${gA.id}'`)[0].s === "connected" && score(stA) === sc0 + 1);
+  const gB = groupsOf(IB)[0];
+  ok("Circle B's pair is untouched", sql(`SELECT status s, value_rating r FROM pairs WHERE id='${gB.id}'`)[0].s === "sent" && sql(`SELECT value_rating r FROM pairs WHERE id='${gB.id}'`)[0].r === null);
+  ok("someone from Circle B can't answer for Circle A's pair", (await act("UEB2", "fb_not_yet", gA.id)).hook === undefined && sql(`SELECT status s FROM pairs WHERE id='${gA.id}'`)[0].s === "connected");
+
+  // Each organizer sees their own Circle and nothing of the other.
+  const dA = await sessionFor("UEA1", "dashboard", CHA, "circle-a"), dB = await sessionFor("UEB1", "dashboard", CHB, "circle-b");
+  const pgA = await (await rfetch(BASE + "/dashboard", { headers: { cookie: dA } })).text(), pgB = await (await rfetch(BASE + "/dashboard", { headers: { cookie: dB } })).text();
+  ok("an organizer's dashboard shows their Circle and not the other", pgA.includes("circle-a") && !pgA.includes("circle-b") && pgB.includes("circle-b") && !pgB.includes("circle-a"));
+  ok("the dashboard shows the latest round and a connected group", /Latest round/.test(pgA) && /Met/.test(pgA));
+  ok("a Circle B organizer can't change Circle A", (await upd({ circleId: IA, cadence: "weekly" }, dB)).status === 403);
+
+  // A second round in Circle A pairs everyone again and uses fresh starters.
+  sql(`UPDATE rounds SET created_at='2020-01-01T00:00:00.000Z' WHERE circle_id='${IA}'`);
+  const x3 = await (await run({ circleId: IA }, RS)).json();
+  const startersOf = (rid) => new Set(sql(`SELECT starter_id s FROM pair_starters WHERE pair_id IN (SELECT id FROM pairs WHERE round_id='${rid}')`).map((r) => r.s));
+  const s1 = startersOf(x1.results[0].roundId), s2 = startersOf(x3.results[0].roundId);
+  ok("a second round pairs all five again", x3.results[0].status === "paired" && x3.results[0].people === 5, JSON.stringify(x3));
+  ok("the second round's starters are all fresh", s2.size === 4 && ![...s2].some((x) => s1.has(x)));
 } catch (e) {
   console.error("\n" + (e instanceof Error ? e.message : e));
   failed++;
 } finally {
   try {
-    sql("DELETE FROM starter_votes WHERE starter_id NOT IN (SELECT id FROM conversation_starters WHERE source='seed') OR slack_user_id LIKE 'UF%' OR slack_user_id LIKE 'UR%'");
+    sql("DELETE FROM starter_votes WHERE starter_id NOT IN (SELECT id FROM conversation_starters WHERE source='seed') OR slack_user_id LIKE 'UF%' OR slack_user_id LIKE 'UR%' OR slack_user_id LIKE 'UE%'");
     sql("DELETE FROM feedback WHERE text='Let me pick my day'");
-    // Rate-limit counters live in local KV; clear this run's so repeated runs start clean.
-    for (const u of ["UF1", "UF2", "UF3", "UF4"]) for (const k of [`rl:wall:${u}`, `rl:feedback:${u}`]) { try { execSync(`npx wrangler kv key delete --local --binding KV "${k}"`, { cwd: root, stdio: "ignore" }); } catch { /* not set */ } }
+    // Rate-limit counters live in local KV; clear this run's so repeated runs start sameCircle.
+    for (const u of ["UF1", "UF2", "UF3", "UF4", "UEA2"]) for (const k of [`rl:wall:${u}`, `rl:feedback:${u}`]) { try { execSync(`npx wrangler kv key delete --local --binding KV "${k}"`, { cwd: root, stdio: "ignore" }); } catch { /* not set */ } }
     sql("DELETE FROM conversation_starters WHERE source='community' AND circle_id IN (SELECT id FROM circles WHERE slack_channel_id LIKE 'CTEST%')");
     sql("DELETE FROM circle_wall WHERE circle_id IN (SELECT id FROM circles WHERE slack_channel_id LIKE 'CTEST%')");
     sql("UPDATE conversation_starters SET score = COALESCE((SELECT SUM(value) FROM starter_votes v WHERE v.starter_id = conversation_starters.id), 0)");
-    for (const c of [CH, CH + "R", CH + "T", CH + "F"]) {
+    for (const c of [CH, CH + "R", CH + "T", CH + "F", CH + "A", CH + "B"]) {
       const cid = `(SELECT id FROM circles WHERE slack_channel_id='${c}')`;
       sql(`DELETE FROM pair_starters WHERE pair_id IN (SELECT id FROM pairs WHERE circle_id IN ${cid})`);
       sql(`DELETE FROM pairs WHERE circle_id IN ${cid}`);
@@ -390,7 +462,7 @@ try {
       sql(`DELETE FROM participants WHERE circle_id IN ${cid}`);
       sql(`DELETE FROM circles WHERE slack_channel_id='${c}'`);
     }
-  } catch { /* nothing to clean */ }
+  } catch { /* nothing to sameCircle */ }
   mock.close();
   console.log(failed ? `\n${failed} check(s) failed.` : "\nAll checks passed.");
   process.exit(failed ? 1 : 0);
