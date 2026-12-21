@@ -30,7 +30,6 @@ const channels = [
 let messages = [];
 let seq = 0;
 let rev = 0; // bumps on any change so the page knows to redraw
-let blockGroups = false; // pretend the workspace refuses bot-opened group DMs
 const pending = new Map(); // command id -> { user, channel }
 const add = (m) => { rev++; messages.push({ id: ++seq, ts: Date.now(), ...m }); };
 const dmChannel = (userId) => "D" + userId;
@@ -82,14 +81,13 @@ const server = http.createServer(async (req, res) => {
   const path = req.url.split("?")[0];
   try {
     if (req.method === "GET" && path === "/") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(PAGE); }
-    if (req.method === "GET" && path === "/_state") return send(res, { users, channels, messages, blockGroups, rev });
+    if (req.method === "GET" && path === "/_state") return send(res, { users, channels, messages, rev });
     const body = await readJson(req);
 
     // what the app calls (the Slack Web API)
     if (path.endsWith("/conversations.open")) {
       const ids = String(body.users || "").split(",").filter(Boolean);
       if (ids.length > 1) {
-        if (blockGroups) return send(res, { ok: false, error: "missing_scope" });
         return send(res, { ok: true, channel: { id: "M" + ids.sort().join("-") } });
       }
       return send(res, { ok: true, channel: { id: dmChannel(ids[0]) } });
@@ -145,7 +143,6 @@ const server = http.createServer(async (req, res) => {
       users.push({ id, name });
       return send(res, { ok: true, id });
     }
-    if (path === "/_block-groups") { blockGroups = !!body.on; return send(res, { ok: true, on: blockGroups }); }
     if (path === "/_reset-chat") { messages = []; return send(res, { ok: true }); }
     if (path === "/_reset-data") { resetData(); messages = []; return send(res, { ok: true }); }
     send(res, { ok: false, error: "unknown_method" }, 404);
@@ -180,7 +177,7 @@ form button,.chip{font:inherit;font-weight:700;border:2.5px solid #2e2620;border
 .sys .txt{font-style:italic;opacity:.7}.act{margin-top:6px;display:flex;gap:8px;flex-wrap:wrap}.act button{font:inherit;font-weight:700;font-size:14px;border:2px solid #2e2620;border-radius:8px;background:#fffbf2;padding:5px 12px;cursor:pointer}
 .chips{display:flex;gap:6px;padding:0 18px 12px;background:#fffbf2;flex-wrap:wrap}.chip{background:#fffbf2;padding:4px 12px;font-size:13px}
 </style></head><body>
-<div class="banner"><span><b>Mock Slack</b>. Local only. Nothing here reaches real Slack.</span><span><label style="margin-right:10px"><input type="checkbox" id="bg"> Block group DMs</label><button id="rc">Clear chat</button> <button id="rd">Reset local data</button></span></div>
+<div class="banner"><span><b>Mock Slack</b>. Local only. Nothing here reaches real Slack.</span><span><button id="rc">Clear chat</button> <button id="rd">Reset local data</button></span></div>
 <div class="app"><div class="side">
 <h4>You are</h4><select id="user"></select>
 <h4>Add a person</h4><input id="newuser" placeholder="Name, then Enter">
@@ -190,7 +187,7 @@ form button,.chip{font:inherit;font-weight:700;border:2.5px solid #2e2620;border
 <div class="chips" id="chips"></div>
 <form id="f"><input id="txt" autocomplete="off" placeholder="Type a command, like /sip join"><button>Send</button></form></div></div>
 <script>
-var S={users:[],channels:[],messages:[],blockGroups:false,rev:0},user=null,chan=null,sig="";
+var S={users:[],channels:[],messages:[],rev:0},user=null,chan=null,sig="";
 function $(i){return document.getElementById(i)}
 function post(p,b){return fetch(p,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b||{})}).then(function(r){return r.json()})}
 function uname(id){var u=S.users.filter(function(x){return x.id===id})[0];return u?u.name:id}
@@ -221,7 +218,7 @@ function render(){
   Object.keys(groups).forEach(function(gc){var names=groups[gc].filter(function(i){return i!==user}).map(function(i){return uname(i).split(" ")[0]}).join(", ");var g=document.createElement("button");g.className="item"+(chan===gc?" on":"");g.textContent="You, "+names;g.onclick=function(){chan=gc;render()};d.appendChild(g)});
   var isDm=isDmChan(chan),c=S.channels.filter(function(x){return x.id===chan})[0];
   $("head").textContent=chan&&chan[0]==="M"?"Group message with "+(groups[chan]||[]).filter(function(i){return i!==user}).map(uname).join(", "):isDm?"Sip n' Connect (direct message)":"# "+(c?c.name:"");
-  $("bg").checked=!!S.blockGroups;
+
   var box=$("msgs"),vis=S.messages.filter(function(m){return m.channel===chan&&seen(m)});
   var key=user+"|"+chan+"|"+vis.length+"|"+(vis.length?vis[vis.length-1].id:0)+"|"+S.rev;
   if(key===sig)return;sig=key;box.innerHTML="";
@@ -242,7 +239,6 @@ function send(t){if(isDmView()){S.messages.push({id:1e12,channel:chan,to:user,ki
 function isDmView(){return isDmChan(chan)}
 function poll(){fetch("/_state").then(function(r){return r.json()}).then(function(s){S=s;if(!user)user=S.users[0].id;if(!chan)chan=S.channels[1].id;render()}).catch(function(){})}
 $("user").onchange=function(e){user=e.target.value;if(isDmChan(chan))chan="D"+user;sig="";render()};
-$("bg").onchange=function(e){post("/_block-groups",{on:e.target.checked})};
 $("f").onsubmit=function(e){e.preventDefault();var t=$("txt").value.trim();if(t){send(t);$("txt").value=""}};
 $("newuser").onkeydown=function(e){if(e.key==="Enter"){post("/_user",{name:e.target.value}).then(function(r){if(r.ok){user=r.id;e.target.value="";poll()}})}};
 $("rc").onclick=function(){post("/_reset-chat").then(function(){sig="";poll()})};

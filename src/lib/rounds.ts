@@ -1,6 +1,6 @@
 import { getEnv } from "./env";
 import { matchPeople, pickStarters } from "./pairing";
-import { dm, dmGroup, slackEscape } from "./slack";
+import { dm, slackEscape } from "./slack";
 import { slackCopy } from "./copy";
 import type { Circle, Participant } from "./db";
 
@@ -26,28 +26,18 @@ function placeholders(n: number) { return Array.from({ length: n }, () => "?").j
 const introLine = (p: Participant) => `*${slackEscape(p.display_name)}*\n${p.intro ? `_${slackEscape(p.intro)}_` : slackCopy.noIntro}`;
 const starterLines = (texts: string[]) => `*${slackCopy.starterHeading}*\n${texts.map((t) => `• ${slackEscape(t)}`).join("\n")}`;
 
-/** One shared message for the whole pair (or trio). */
-function groupMessage(members: Participant[], starters: string[]) {
-  return `${slackCopy.matchGroup(members.map((m) => `<@${m.slack_user_id}>`))}\n\n${members.map(introLine).join("\n\n")}\n\n${starterLines(starters)}`;
-}
-
-/** Fallback when a group DM can't be opened: each person gets their own message about the others. */
+/** Each person gets their own DM about the others, with a mention so they can say hello. No group chats are created. */
 function personalMessage(others: Participant[], starters: string[]) {
-  return `${slackCopy.match(others.map((o) => slackEscape(o.display_name)))}\n\n${others.map(introLine).join("\n\n")}\n\n${starterLines(starters)}`;
+  return `${slackCopy.match(others.map((o) => `<@${o.slack_user_id}>`))}\n\n${others.map(introLine).join("\n\n")}\n\n${starterLines(starters)}`;
 }
 
+/** True when every member got their DM. */
 async function deliver(members: Participant[], starters: string[]): Promise<boolean> {
-  try {
-    await dmGroup(members.map((m) => m.slack_user_id), groupMessage(members, starters));
-    return true;
-  } catch {
-    // Group DMs not allowed or failed: DM each person instead.
-    let ok = 0;
-    for (const m of members) {
-      try { await dm(m.slack_user_id, personalMessage(members.filter((x) => x.id !== m.id), starters)); ok++; } catch { /* counted below */ }
-    }
-    return ok === members.length;
+  let ok = 0;
+  for (const m of members) {
+    try { await dm(m.slack_user_id, personalMessage(members.filter((x) => x.id !== m.id), starters)); ok++; } catch { /* counted as failed */ }
   }
+  return ok === members.length;
 }
 
 /**

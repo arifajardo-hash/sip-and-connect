@@ -326,5 +326,5 @@ webflow.json
 - Webflow Cloud exposes D1 (SQLite), KV, and R2 bindings to the app (the docs show a starter "with bindings").
 - **How Webflow Cloud runs D1 migrations on deploy** — apply via `wrangler d1 migrations apply` in the meantime.
 - No native cron → Slack Workflow is the scheduler (Enterprise Slack supports the webhook step).
-- Slack group-DM (MPIM) vs. per-person DM for match delivery — group DM via `conversations.open` if the workspace allows bot-initiated MPIMs; otherwise DM each with the other's intro.
+- **Decided:** match delivery is a separate DM to each person (with a mention of their partner), never a group DM, so the bot doesn't create ad-hoc group chats.
 - `APP_BASE_URL` is set to the deployed domain so magic links resolve.

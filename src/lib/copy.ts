@@ -11,9 +11,6 @@ export const slackCopy = {
   /** Match DM. For a trio, pass both partners. */
   match: (partners: string[]) =>
     `You've been paired with ${list(partners)} this round. Here's a bit about them and a couple of things to get going. Find a time that suits you ${partners.length > 1 ? "all" : "both"}.`,
-  /** Shared pair message. `mentions` are Slack mentions like <@U123>. */
-  matchGroup: (mentions: string[]) =>
-    `${list(mentions)}, you've been paired this round. Here's a bit about each of you and a couple of things to get going. Find a time that suits you ${mentions.length > 2 ? "all" : "both"}.`,
   noIntro: "Hasn't added a line yet. A simple hello works.",
   starterHeading: "A couple of things to get going",
   /** Pre-round reminder. `day` is e.g. "Friday". */

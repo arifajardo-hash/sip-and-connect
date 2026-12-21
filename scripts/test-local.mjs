@@ -20,14 +20,13 @@ if (!/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(MOCK)) {
 
 // ---- fake Slack ----
 const log = [];
-let failGroup = false;
 const mock = http.createServer((req, res) => {
   let b = ""; req.on("data", (d) => (b += d));
   req.on("end", () => {
     const body = b ? JSON.parse(b) : {};
     log.push({ url: req.url, body });
     res.setHeader("content-type", "application/json");
-    if (req.url.endsWith("conversations.open")) res.end(JSON.stringify(failGroup && String(body.users || "").includes(",") ? { ok: false, error: "missing_scope" } : { ok: true, channel: { id: "D999" } }));
+    if (req.url.endsWith("conversations.open")) res.end(JSON.stringify({ ok: true, channel: { id: "D999" } }));
     else if (req.url.endsWith("users.info")) res.end(JSON.stringify({ ok: true, user: { name: "mm", profile: { display_name: "Maya" } } }));
     else res.end(JSON.stringify({ ok: true }));
   });
@@ -152,8 +151,8 @@ try {
   ok("paused and skipping people are left out", pairsOf(res.roundId).every((p) => !outIds.includes(p.a) && !outIds.includes(p.b)));
   ok("skip clears after the round, pause stays", sql(`SELECT opt_out_next_round o FROM participants WHERE circle_id='${RC}' AND slack_user_id='UR8'`)[0].o === 0 && sql(`SELECT status s FROM participants WHERE circle_id='${RC}' AND slack_user_id='UR7'`)[0].s === "paused");
   const posts = log.filter((l) => l.url.endsWith("chat.postMessage")).map((l) => l.body.text);
-  ok("each group gets one shared group DM", log.filter((l) => l.url.endsWith("conversations.open") && String(l.body.users).includes(",")).length === 3 && posts.length === 3);
-  ok("the DM has intros and starters", posts.every((t) => /I bake bread|Hasn't added/.test(t) && t.includes("A couple of things to get going") && /<@UR\d>/.test(t)));
+  ok("every person gets their own DM and no group chat is opened", posts.length === 6 && log.filter((l) => l.url.endsWith("conversations.open")).length === 6 && log.every((l) => !l.url.endsWith("conversations.open") || !String(l.body.users).includes(",")));
+  ok("each DM mentions the partner, has their intro and two starters", posts.every((t) => /paired with <@UR\d>/.test(t) && /I bake bread|Hi &lt;!channel|Hasn't added/.test(t) && t.includes("A couple of things to get going") && (t.match(/^• /gm) || []).length === 2));
   ok("typed text is escaped so it can't ping or link", posts.some((t) => t.includes("&lt;!channel&gt; &amp; co")) && !posts.some((t) => t.includes("<!channel>")));
 
   const r1 = res.roundId;
@@ -164,12 +163,6 @@ try {
   ok("round 3 avoids partners from rounds 1 and 2", !e3.some((e) => e1.has(e) || e2.has(e)));
   const st = (rid) => new Set(sql(`SELECT starter_id FROM pair_starters WHERE pair_id IN (SELECT id FROM pairs WHERE round_id='${rid}')`).map((x) => x.starter_id));
   ok("recently sent starters are skipped", ![...st(r2)].some((x) => st(r1).has(x)) && ![...st(r3)].some((x) => st(r1).has(x) || st(r2).has(x)));
-
-  failGroup = true; log.length = 0;
-  j = await (await run({ circleId: RC }, RS)).json();
-  const fb = log.filter((l) => l.url.endsWith("chat.postMessage")).map((l) => l.body.text);
-  ok("if group DMs fail, each person is DMed instead", j.results[0].status === "paired" && j.results[0].delivered === j.results[0].pairs && fb.length === j.results[0].people && fb.every((t) => /paired with/.test(t)), JSON.stringify(j.results[0]));
-  failGroup = false;
 
   // ---- Phase 6: reminders and buttons ----
   const remind = (body, headers = {}) => rfetch(BASE + "/api/rounds/remind", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
