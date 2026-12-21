@@ -50,6 +50,42 @@ npm run slack:mock         # terminal 2, then open http://localhost:4010
 
 The mock plays the workspace. Pick a person and a channel, type `/sip setup`, `/sip join`, `/sip me`, and read the replies and DMs. Magic links in the DMs open your local app. **Reset local data** empties your local Circles and people (seed starters stay). It can't run at the same time as `npm run test:local`, since both use port 4010. To use real Slack instead, remove `SLACK_API_URL` and see `npm run slack:dev`.
 
+**What the mock does like Slack**
+- **Inbound:** It signs every request with your real `SLACK_SIGNING_SECRET`. Slash commands carry Slack's full field set. Button clicks are full `block_actions` payloads, and the `action_id`, `block_id` and `value` come from the buttons the app really posted, never typed by hand. Events use the `url_verification` and `event_callback` envelopes.
+- **Outbound:** It checks the Bearer token (`invalid_auth`, `not_authed`) and the content type (`invalid_post_type`), and answers `conversations.open`, `chat.postMessage` and `users.info` in Slack's shape, with `ts` and `block_id`s. The banner has "Simulate Slack trouble" (`channel_not_found`, `not_in_channel`, `user_not_found`, `ratelimited` with `Retry-After`) and a "Slow Slack" switch, so you can see how the app copes.
+- **Inbox:** `http://localhost:4010/inbox` lists, per person, the exact request and response of every call the app made, with the full DM text and blocks. `.slack-mock/calls.jsonl` holds the same as JSON. It contains DM text and magic-link tokens, so it stays local and git ignores it.
+- **No special cases in the app:** The app runs the same code locally and live. The mock only stands in for Slack's endpoints. The one config-gated detail is that the app accepts a `response_url` on the `SLACK_API_URL` origin under `/hooks/`, and only when `SLACK_API_URL` is set.
+
+### Guided tour
+
+```bash
+npm run dev -- -p 3100        # terminal 1
+npm run slack:tour            # terminal 2
+```
+
+The tour clears your **local** Circles and people, then walks a whole lifecycle and prints each step: `/sip setup`, four people join and save intros through their magic links, a round, each match DM, reminders, Skip and Pause clicks through the real interactivity route, feedback DMs, connect, rating and starter-vote clicks, then `/history`, `/feedback` and `/dashboard`. When it ends, the mock stays up so you can click through the same session at `http://localhost:4010` (add `-- --no-hold` to exit instead).
+
+## Switching to a real Slack workspace
+
+**No app code changes.** The only changes are configuration:
+
+1. Unset `SLACK_API_URL`, so the app talks to `slack.com`.
+2. Set the real `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `MAGIC_LINK_SECRET`, `RUN_SECRET` and `APP_BASE_URL` (in `.dev.vars` locally, in the Webflow Cloud dashboard when deployed).
+3. Create the Slack app from `slack/manifest.json`. For a deployed app, set the manifest's `socket_mode_enabled` to `false` and fill in the request URLs.
+4. Point the slash command, interactivity and events request URLs at `<APP_BASE_URL>/api/slack/commands`, `/api/slack/interactivity` and `/api/slack/events`.
+5. Add the scheduled Slack Workflows that call `/api/rounds/remind`, `/api/rounds/run` and `/api/rounds/feedback` with the `x-run-secret` header (see Scheduling).
+
+## Verify on first live test
+
+The mock can't promise these. Check them the first time you use a real workspace:
+
+- **Bot scopes:** the five scopes in the manifest are enough for every call the app makes.
+- **First DMs:** whether the bot can DM a person who has never opened a DM with it (`im:write` and reachability).
+- **3-second ack:** that real Slack gets its acknowledgement in time on a cold start. The mock only proves the app acks before it does slow work.
+- **Rate limits:** the app retries once after `Retry-After`. Real limits are tighter than the mock's.
+- **Block Kit:** how the messages look. The mock draws blocks in a simplified way, and real Slack decides how `replace_original` shows.
+- **Scheduled Workflows:** that the web-request step can send the `x-run-secret` header.
+
 ## Scheduling (Slack Workflows)
 
 Webflow Cloud has no cron, so scheduled Slack Workflows call the app. Make three workflows per cadence in Workflow Builder, each with a schedule trigger and a "Send a web request" step:

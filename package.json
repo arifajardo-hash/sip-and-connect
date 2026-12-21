@@ -13,6 +13,7 @@
     "test:local": "node scripts/test-local.mjs",
     "slack:dev": "node scripts/slack-dev.mjs",
     "slack:mock": "node scripts/slack-mock.mjs",
+    "slack:tour": "node scripts/slack-tour.mjs",
     "mint-link": "node scripts/mint-link.mjs"
   },
   "dependencies": {

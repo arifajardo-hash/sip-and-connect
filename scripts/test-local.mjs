@@ -5,12 +5,13 @@ import crypto from "node:crypto";
 import http from "node:http";
 import { execSync } from "node:child_process";
 import { readDevVars, root } from "./lib.mjs";
+import { blockActionsBody, createSlackApi, eventBody, signHeaders, slashBody } from "./slack-sim.mjs";
 
 const env = readDevVars();
 const BASE = env.APP_BASE_URL?.replace(/\/+$/, "");
 const MOCK = env.SLACK_API_URL?.replace(/\/+$/, "");
-if (!BASE || !MOCK || !env.SLACK_SIGNING_SECRET) {
-  console.error("Set APP_BASE_URL, SLACK_SIGNING_SECRET and SLACK_API_URL (e.g. http://localhost:4010) in .dev.vars.");
+if (!BASE || !MOCK || !env.SLACK_SIGNING_SECRET || !env.SLACK_BOT_TOKEN) {
+  console.error("Set APP_BASE_URL, SLACK_SIGNING_SECRET, SLACK_BOT_TOKEN and SLACK_API_URL (e.g. http://localhost:4010) in .dev.vars.");
   process.exit(1);
 }
 if (!/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(MOCK)) {
@@ -18,36 +19,33 @@ if (!/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(MOCK)) {
   process.exit(1);
 }
 
-// ---- fake Slack ----
-const log = [];
-const mock = http.createServer((req, res) => {
-  let b = ""; req.on("data", (d) => (b += d));
-  req.on("end", () => {
-    const body = b ? JSON.parse(b) : {};
-    log.push({ url: req.url, body });
-    res.setHeader("content-type", "application/json");
-    if (req.url.endsWith("conversations.open")) res.end(JSON.stringify({ ok: true, channel: { id: "D999" } }));
-    else if (req.url.endsWith("users.info")) res.end(JSON.stringify({ ok: true, user: { name: "mm", profile: { display_name: "Maya" } } }));
-    else res.end(JSON.stringify({ ok: true }));
-  });
+// ---- fake Slack (the shared simulator: same token check, error shapes and block ids as Slack) ----
+const log = [];      // every call the app made since the last reset: { url, body }
+const posted = [];   // every message the app posted, never reset: the source of truth for buttons
+const slackApi = createSlackApi({
+  botToken: env.SLACK_BOT_TOKEN,
+  strictChannels: false, // the test uses throwaway channel ids
+  lookupUser: (id) => ({ name: "mm", display: "Maya", id }),
+  onCall: (e) => log.push({ url: e.url, body: e.body, status: e.status, response: e.response }),
+  onPost: (m) => posted.push(m),
 });
+const mock = http.createServer(async (req, res) => { if (!(await slackApi.handle(req, res))) { res.statusCode = 404; res.end(); } });
 await new Promise((r) => mock.listen(new URL(MOCK).port, r));
 
 // ---- helpers ----
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rfetch = async (...a) => { for (let i = 0; i < 3; i++) { try { return await fetch(...a); } catch (e) { if (i === 2) throw e; } } };
-const sign = (body, ts = Math.floor(Date.now() / 1000), sec = env.SLACK_SIGNING_SECRET) => ({
-  "x-slack-request-timestamp": String(ts),
-  "x-slack-signature": "v0=" + crypto.createHmac("sha256", sec).update(`v0:${ts}:${body}`).digest("hex"),
-  "content-type": "application/x-www-form-urlencoded",
-});
+const sign = (body, ts = Math.floor(Date.now() / 1000), sec = env.SLACK_SIGNING_SECRET) => signHeaders(sec, body, "application/x-www-form-urlencoded", ts);
+let slowest = { ms: 0, what: "" }; // the slowest acknowledgement of any Slack-facing route
+const timed = async (what, fn) => { const t0 = Date.now(); const r = await fn(); const ms = Date.now() - t0; if (ms > slowest.ms) slowest = { ms, what }; return { r, ms }; };
 const CH = "CTEST" + crypto.randomBytes(3).toString("hex").toUpperCase();
 const cmd = async (user, channel, text, name = "test-channel") => {
   log.length = 0;
-  const body = new URLSearchParams({ user_id: user, user_name: "u", channel_id: channel, channel_name: name, text, response_url: MOCK + "/hooks/resp" }).toString();
-  const r = await rfetch(BASE + "/api/slack/commands", { method: "POST", headers: sign(body), body });
+  const body = slashBody({ command: "/sip", text, userId: user, userName: "u", channelId: channel, channelName: name, responseUrl: MOCK + "/hooks/resp" });
+  const { r, ms } = await timed("/sip " + text, () => rfetch(BASE + "/api/slack/commands", { method: "POST", headers: sign(body), body }));
+  const ack = { status: r.status, ms, logAtAck: log.length };
   await sleep(1200); // the handler finishes after the ack
-  return { status: r.status, log: [...log] };
+  return { status: r.status, ms, ack, log: [...log] };
 };
 const sql = (q) => JSON.parse(execSync(`npx wrangler d1 execute DB --local --json --command "${q}"`, { cwd: root, stdio: ["ignore", "pipe", "ignore"] }).toString())[0].results;
 
@@ -177,22 +175,35 @@ try {
   ok("each reminder has skip, pause and stay buttons", rem.every((l) => acts(l).map((a) => a.action_id).join() === "skip_next,pause_me,stay_in"));
   const idOf = (u) => sql(`SELECT id FROM participants WHERE circle_id='${RC}' AND slack_user_id='${u}'`)[0].id;
   const stat = (u) => sql(`SELECT status s, opt_out_next_round o FROM participants WHERE circle_id='${RC}' AND slack_user_id='${u}'`)[0];
-  const act = async (user, action_id, value, sec) => {
+  // Two ways to click. `press` clicks a button the app really posted: action_id, block_id, value and the message
+  // all come from the blocks it sent. `act` builds a FORGED click (hand-typed id and value) for the negative tests.
+  const interact = async (user, element, message, blockId, sec) => {
     log.length = 0;
-    const b = new URLSearchParams({ payload: JSON.stringify({ type: "block_actions", user: { id: user }, response_url: MOCK + "/hooks/resp", actions: [{ action_id, value }] }) }).toString();
-    const r = await rfetch(BASE + "/api/slack/interactivity", { method: "POST", headers: sign(b, undefined, sec), body: b });
+    const b = blockActionsBody({ userId: user, userName: "u", channelId: "D" + user, message, blockId, element, responseUrl: MOCK + "/hooks/resp" });
+    const { r, ms } = await timed("button " + element.action_id, () => rfetch(BASE + "/api/slack/interactivity", { method: "POST", headers: sign(b, undefined, sec), body: b }));
     await sleep(1000);
-    return { status: r.status, hook: log.find((l) => l.url === "/hooks/resp")?.body };
+    return { status: r.status, ms, hook: log.find((l) => l.url === "/hooks/resp")?.body };
   };
-  let a = await act("UR2", "skip_next", idOf("UR2"));
+  const act = (user, action_id, value, sec) => interact(user, { type: "button", action_id, value, text: { type: "plain_text", text: action_id } }, { ts: "1700000000.000001", text: "", blocks: [] }, "forged", sec);
+  const press = async (user, actionId, valueEndsWith, sec) => {
+    for (let i = posted.length - 1; i >= 0; i--) {
+      const m = posted[i];
+      if (m.channel !== "D" + user || !m.blocks) continue;
+      for (const blk of m.blocks) if (blk.type === "actions") for (const el of blk.elements) {
+        if (el.action_id === actionId && (!valueEndsWith || String(el.value).endsWith(valueEndsWith))) return interact(user, el, { ts: m.ts, text: m.text, blocks: m.blocks }, blk.block_id, sec);
+      }
+    }
+    throw new Error(`The app never posted a ${actionId} button to ${user}.`);
+  };
+  let a = await press("UR2", "skip_next");
   ok("Skip next round sets the skip and replaces the message", a.status === 200 && stat("UR2").o === 1 && a.hook?.replace_original === true && /sitting this round out/.test(a.hook.text), JSON.stringify(a));
-  a = await act("UR2", "stay_in", idOf("UR2"));
+  a = await press("UR2", "stay_in");
   ok("Keep me in undoes the skip", stat("UR2").o === 0 && /in for the next round/.test(a.hook?.text ?? ""));
-  a = await act("UR3", "pause_me", idOf("UR3"));
+  a = await press("UR3", "pause_me");
   ok("Pause me pauses", stat("UR3").s === "paused" && /break/.test(a.hook?.text ?? ""));
   a = await act("UR4", "pause_me", idOf("UR5"));
   ok("someone else's button changes nothing", stat("UR5").s === "active" && !a.hook);
-  ok("a button with a bad signature is 401", (await act("UR2", "skip_next", idOf("UR2"), "wrong")).status === 401 && stat("UR2").o === 0);
+  ok("a button with a bad signature is 401", (await press("UR2", "skip_next", undefined, "wrong")).status === 401 && stat("UR2").o === 0);
   o = await cmd("UR5", CHR, "pause", "round-test"); ok("/sip pause pauses you", stat("UR5").s === "paused" && says(o, /break/));
   o = await cmd("UR5", CHR, "resume", "round-test"); ok("/sip resume brings you back", stat("UR5").s === "active" && says(o, /back in/));
   o = await cmd("U9", CHR, "pause", "round-test"); ok("/sip pause for a non-member says join first", says(o, /not in this Circle/));
@@ -247,12 +258,12 @@ try {
   j = await (await fb({ circleId: FC }, RS)).json();
   ok("a second call asks nobody again", j.results[0].status === "nothing_due" && !log.some((l) => l.url.endsWith("chat.postMessage")), JSON.stringify(j.results[0]));
 
-  let a2 = await act(M1, "fb_connected", P1.id);
+  let a2 = await press(M1, "fb_connected");
   const pr = () => sql(`SELECT status s, value_rating r FROM pairs WHERE id='${P1.id}'`)[0];
   ok("We connected sets the pair status and refreshes the message", pr().s === "connected" && a2.hook?.replace_original === true && Array.isArray(a2.hook.blocks) && /connected/.test(JSON.stringify(a2.hook.blocks)), JSON.stringify(a2.hook)?.slice(0, 200));
-  a2 = await act(M1, "fb_rate_4", P1.id);
+  a2 = await press(M1, "fb_rate_4");
   ok("a 1-5 rating is saved on the pair", pr().r === 4);
-  a2 = await act(M2, "fb_not_yet", P1.id);
+  a2 = await press(M2, "fb_not_yet");
   ok("Not yet sets not_yet", pr().s === "not_yet");
   a2 = await act(M1, "fb_rate_9", P1.id);
   ok("a rating outside 1-5 is ignored", pr().r === 4);
@@ -262,13 +273,13 @@ try {
   const S1 = starterOf[0].s;
   const score = (id) => sql(`SELECT score FROM conversation_starters WHERE id='${id}'`)[0].score;
   const base = score(S1);
-  await act(M1, "vote_up", `${P1.id}|${S1}`);
+  await press(M1, "vote_up", `|${S1}`);
   ok("a starter vote is recorded and moves the score", score(S1) === base + 1);
-  await act(M1, "vote_up", `${P1.id}|${S1}`);
+  await press(M1, "vote_up", `|${S1}`);
   ok("voting twice counts once", score(S1) === base + 1);
-  await act(M2, "vote_down", `${P1.id}|${S1}`);
+  await press(M2, "vote_down", `|${S1}`);
   ok("another person's vote adds to the score", score(S1) === base);
-  await act(M1, "vote_down", `${P1.id}|${S1}`);
+  await press(M1, "vote_down", `|${S1}`);
   ok("changing a vote recomputes the score", score(S1) === base - 2);
   const notSent = sql(`SELECT id FROM conversation_starters WHERE id NOT IN (SELECT starter_id FROM pair_starters WHERE pair_id='${P1.id}') LIMIT 1`)[0].id;
   await act(M1, "vote_up", `${P1.id}|${notSent}`);
@@ -420,9 +431,9 @@ try {
   const fa = await (await fb({ circleId: IA }, RS)).json(); const fbb = await (await fb({ circleId: IB }, RS)).json();
   ok("feedback is asked in both Circles", fa.results[0].sent === 5 && fbb.results[0].sent === 5, JSON.stringify([fa, fbb]));
   const gA = groupsOf(IA)[0], uA = sql(`SELECT slack_user_id u FROM participants WHERE id='${gA.a}'`)[0].u;
-  await act(uA, "fb_connected", gA.id); await act(uA, "fb_rate_5", gA.id);
+  await press(uA, "fb_connected"); await press(uA, "fb_rate_5");
   const stA = sql(`SELECT starter_id s FROM pair_starters WHERE pair_id='${gA.id}'`)[0].s;
-  const sc0 = score(stA); await act(uA, "vote_up", `${gA.id}|${stA}`);
+  const sc0 = score(stA); await press(uA, "vote_up", `|${stA}`);
   ok("an answer in Circle A lands on A's pair and moves the score", sql(`SELECT status s, value_rating r FROM pairs WHERE id='${gA.id}'`)[0].s === "connected" && score(stA) === sc0 + 1);
   const gB = groupsOf(IB)[0];
   ok("Circle B's pair is untouched", sql(`SELECT status s, value_rating r FROM pairs WHERE id='${gB.id}'`)[0].s === "sent" && sql(`SELECT value_rating r FROM pairs WHERE id='${gB.id}'`)[0].r === null);
@@ -442,6 +453,75 @@ try {
   const s1 = startersOf(x1.results[0].roundId), s2 = startersOf(x3.results[0].roundId);
   ok("a second round pairs all five again", x3.results[0].status === "paired" && x3.results[0].people === 5, JSON.stringify(x3));
   ok("the second round's starters are all fresh", s2.size === 4 && ![...s2].some((x) => s1.has(x)));
+
+  // ---- Phase 10: the stand-in behaves like Slack, and the app copes when Slack doesn't ----
+  const fields = new URLSearchParams(slashBody({ userId: "U1", userName: "u", channelId: "C1", channelName: "c", responseUrl: MOCK + "/hooks/x" }));
+  ok("a slash command carries Slack's full field set", ["token", "team_id", "team_domain", "channel_id", "channel_name", "user_id", "user_name", "command", "text", "api_app_id", "is_enterprise_install", "response_url", "trigger_id"].every((k) => fields.has(k)) && fields.get("command") === "/sip");
+  const realMsg = posted.findLast((m) => m.blocks?.some((b) => b.type === "actions"));
+  const realBlock = realMsg.blocks.find((b) => b.type === "actions");
+  const sentPayload = JSON.parse(new URLSearchParams(blockActionsBody({ userId: "U1", userName: "u", channelId: realMsg.channel, message: realMsg, blockId: realBlock.block_id, element: realBlock.elements[0], responseUrl: MOCK + "/hooks/x" })).get("payload"));
+  ok("a button click has Slack's block_actions shape", ["type", "user", "api_app_id", "container", "trigger_id", "team", "channel", "message", "response_url", "actions"].every((k) => k in sentPayload)
+    && sentPayload.type === "block_actions" && ["action_id", "block_id", "value", "type", "action_ts"].every((k) => k in sentPayload.actions[0]) && sentPayload.container.message_ts === realMsg.ts);
+  ok("the button in a click is the one the app posted", sentPayload.actions[0].action_id === realBlock.elements[0].action_id && sentPayload.actions[0].value === realBlock.elements[0].value && sentPayload.actions[0].block_id === realBlock.block_id);
+  ok("every block the app posted was given a block_id, as Slack does", posted.filter((m) => m.blocks).every((m) => m.blocks.every((b) => b.block_id)));
+  ok("every message the app posted has a Slack-style ts", posted.every((m) => /^\d+\.\d{6}$/.test(m.ts)));
+
+  const direct = async (headers, body, path = "/chat.postMessage") => (await fetch(MOCK + path, { method: "POST", headers, body })).json();
+  const good = { "content-type": "application/json", authorization: `Bearer ${env.SLACK_BOT_TOKEN}` };
+  ok("Slack API: a wrong token is invalid_auth", (await direct({ "content-type": "application/json", authorization: "Bearer not-the-token" }, "{}")).error === "invalid_auth");
+  ok("Slack API: no token is not_authed", (await direct({ "content-type": "application/json" }, "{}")).error === "not_authed");
+  ok("Slack API: a bad content type is invalid_post_type", (await direct({ "content-type": "text/html", authorization: good.authorization }, "x")).error === "invalid_post_type");
+  ok("Slack API: an unknown method is unknown_method", (await direct(good, "{}", "/nope.method")).error === "unknown_method");
+  const okPost = await direct(good, JSON.stringify({ channel: "DUEA1", text: "hi" }));
+  ok("Slack API: a good call returns a ts and the message", okPost.ok === true && /^\d+\.\d{6}$/.test(okPost.ts) && okPost.channel === "DUEA1" && okPost.message?.text === "hi");
+
+  // Events API
+  const evBody = eventBody({ type: "app_home_opened", user: "UEA1", channel: "DUEA1", tab: "home" });
+  const evSigned = signHeaders(env.SLACK_SIGNING_SECRET, evBody, "application/json");
+  const evT = await timed("event_callback", () => rfetch(BASE + "/api/slack/events", { method: "POST", headers: evSigned, body: evBody }));
+  ok("an event_callback envelope is acknowledged with 200 inside 3 seconds", evT.r.status === 200 && evT.ms < 3000, String(evT.ms));
+  ok("an unsigned event is refused", (await rfetch(BASE + "/api/slack/events", { method: "POST", headers: { "content-type": "application/json" }, body: evBody })).status === 401);
+  const vb = eventBody("url_verification", { challenge: "chal-123" });
+  const vt = await timed("url_verification", () => rfetch(BASE + "/api/slack/events", { method: "POST", headers: signHeaders(env.SLACK_SIGNING_SECRET, vb, "application/json"), body: vb }));
+  ok("url_verification echoes the challenge", (await vt.r.text()) === "chal-123");
+
+  // When Slack says no: the app should degrade, never crash.
+  slackApi.inject({ method: "conversations.open", error: "user_not_found", times: 99, match: (b) => b.users === "UEB2" });
+  let er = await (await run({ circleId: IB }, RS)).json();
+  slackApi.clearRules();
+  ok("user_not_found for one person fails only their group", er.results[0].status === "paired" && er.results[0].failed === 1 && er.results[0].delivered === 1, JSON.stringify(er.results[0]));
+  slackApi.addChannel({ id: CHA, name: "circle-a", botIn: false });
+  uj = await (await upd({ circleId: IA, cadence: "weekly" }, dA)).json();
+  ok("not_in_channel: the change saves and the page is told the notice failed", uj.changed === true && uj.noticed === false && sql(`SELECT cadence c FROM circles WHERE id='${IA}'`)[0].c === "weekly", JSON.stringify(uj));
+  slackApi.setBotInChannel(CHA, true);
+  slackApi.inject({ method: "chat.postMessage", error: "channel_not_found", times: 1, match: (b) => b.channel === CHA });
+  uj = await (await upd({ circleId: IA, cadence: "biweekly" }, dA)).json();
+  ok("channel_not_found: the change saves and the page is told the notice failed", uj.changed === true && uj.noticed === false && sql(`SELECT cadence c FROM circles WHERE id='${IA}'`)[0].c === "biweekly", JSON.stringify(uj));
+  slackApi.clearRules();
+
+  slackApi.inject({ method: "chat.postMessage", error: "ratelimited", times: 1, retryAfter: 1 });
+  log.length = 0;
+  await cmd("UEA2", CHA, "me", "circle-a");
+  await sleep(1500);
+  const tries = log.filter((l) => l.url.endsWith("chat.postMessage"));
+  ok("ratelimited: the app waits Retry-After, retries once, and the DM lands", tries.length === 2 && tries[0].status === 429 && tries[1].response.ok === true && log.some((l) => l.url === "/hooks/resp" && /Sent/.test(l.body.text || "")), JSON.stringify(tries.map((t) => [t.status, t.response])));
+
+  slackApi.setBotToken("a-different-token");
+  o = await cmd("UEA2", CHA, "me", "circle-a");
+  slackApi.setBotToken(env.SLACK_BOT_TOKEN);
+  ok("invalid_auth: the command still answers, plainly", says(o, /didn't go through/) && o.log.some((l) => l.url.endsWith("conversations.open") && l.response?.error === "invalid_auth"));
+
+  // The 3-second rule: acknowledge first, do the slow work after.
+  slackApi.setLatency(2500);
+  o = await cmd("UEA2", CHA, "me", "circle-a");
+  ok("a slow Slack doesn't slow the command's acknowledgement", o.status === 200 && o.ack.ms < 1000 && o.ack.logAtAck === 0, JSON.stringify(o.ack));
+  await sleep(9000);
+  ok("the DM goes out after the acknowledgement", log.some((l) => l.url.endsWith("chat.postMessage") && /api\/magic\/verify/.test(l.body.text || "")));
+  const slowClick = await press(uA, "fb_rate_3");
+  ok("a slow Slack doesn't slow a button's acknowledgement", slowClick.status === 200 && slowClick.ms < 1000, String(slowClick.ms));
+  await sleep(5000);
+  slackApi.setLatency(0);
+  ok(`every Slack-facing route acknowledged inside 3 seconds (slowest: ${slowest.what}, ${slowest.ms} ms)`, slowest.ms < 3000);
 } catch (e) {
   console.error("\n" + (e instanceof Error ? e.message : e));
   failed++;

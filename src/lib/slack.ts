@@ -40,13 +40,19 @@ export function afterAck(work: Promise<unknown>): void {
 
 const apiBase = () => (getEnv().SLACK_API_URL ?? "https://slack.com/api").replace(/\/+$/, "");
 
-async function api<T = Record<string, unknown>>(method: string, body: Record<string, unknown>): Promise<T> {
+async function api<T = Record<string, unknown>>(method: string, body: Record<string, unknown>, retried = false): Promise<T> {
   const res = await fetch(`${apiBase()}/${method}`, {
     method: "POST",
     headers: { "Content-Type": "application/json; charset=utf-8", Authorization: `Bearer ${getEnv().SLACK_BOT_TOKEN}` },
     body: JSON.stringify(body),
   });
-  const json = (await res.json()) as { ok: boolean; error?: string } & T;
+  // Slack answers a rate limit with 429 and Retry-After (seconds). Wait that long (at most 5s), once, then try again.
+  if (res.status === 429 && !retried) {
+    const wait = Math.min(Math.max(Number(res.headers.get("retry-after")) || 1, 1), 5);
+    await new Promise((r) => setTimeout(r, wait * 1000));
+    return api<T>(method, body, true);
+  }
+  const json = (await res.json().catch(() => ({ ok: false, error: `http_${res.status}` }))) as { ok: boolean; error?: string } & T;
   if (!json.ok) throw new Error(`slack ${method}: ${json.error ?? "failed"}`);
   return json;
 }
@@ -75,11 +81,14 @@ export async function displayName(userId: string, fallback: string): Promise<str
   }
 }
 
-/** response_url comes in the signed body, but only follow it if it points at Slack (or the local mock in dev). */
+/**
+ * response_url comes in the signed body, but only follow it if it points at Slack. When SLACK_API_URL is set
+ * (the local stand-in for Slack), that host's /hooks/ path counts too. Unset it and only hooks.slack.com works.
+ */
 function allowedResponseUrl(url: string): boolean {
   if (url.startsWith("https://hooks.slack.com/")) return true;
   const mock = getEnv().SLACK_API_URL;
-  return !!mock && url.startsWith(new URL(mock).origin + "/");
+  return !!mock && url.startsWith(new URL(mock).origin + "/hooks/");
 }
 
 /** Reply through a response_url. `replace` swaps out the message a button was on (and its buttons). */

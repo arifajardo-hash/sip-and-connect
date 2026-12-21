@@ -4,14 +4,17 @@
 // Usage: `npm run dev -- -p 3100` in one terminal, `npm run slack:mock` in another, then open the URL it prints.
 // Needs SLACK_API_URL=http://localhost:4010 in .dev.vars (restart the dev server after changing it).
 import crypto from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
+import nodePath from "node:path";
 import { execSync } from "node:child_process";
 import { readDevVars, root } from "./lib.mjs";
+import { blockActionsBody, createSlackApi, eventBody, signHeaders, slashBody } from "./slack-sim.mjs";
 
 const env = readDevVars();
 const APP = (env.APP_BASE_URL || "http://localhost:3100").replace(/\/+$/, "");
 const MOCK = (env.SLACK_API_URL || "").replace(/\/+$/, "");
-if (!env.SLACK_SIGNING_SECRET) { console.error("SLACK_SIGNING_SECRET is missing in .dev.vars."); process.exit(1); }
+if (!env.SLACK_SIGNING_SECRET || !env.SLACK_BOT_TOKEN) { console.error("SLACK_SIGNING_SECRET and SLACK_BOT_TOKEN must be set in .dev.vars (throwaway local values are fine)."); process.exit(1); }
 if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(MOCK)) {
   console.error("Set SLACK_API_URL=http://localhost:4010 in .dev.vars (a localhost URL), restart the dev server, then run this again.");
   process.exit(1);
@@ -30,18 +33,55 @@ const channels = [
 let messages = [];
 let seq = 0;
 let rev = 0; // bumps on any change so the page knows to redraw
-const pending = new Map(); // command id -> { user, channel }
+let calls = []; // the inbox: every call the app made to Slack and every response_url callback, exactly as sent
+const pending = new Map(); // command or button id -> { user, channel, msgId }
 const add = (m) => { rev++; messages.push({ id: ++seq, ts: Date.now(), ...m }); };
-const dmChannel = (userId) => "D" + userId;
+const userOfChannel = (ch) => (String(ch).startsWith("D") ? String(ch).slice(1) : null);
+const firstName = (u) => (u?.name || "friend").split(" ")[0].toLowerCase();
+const withIds = (blocks) => (Array.isArray(blocks) ? blocks.map((b) => ({ ...b, block_id: b.block_id ?? crypto.randomBytes(4).toString("hex") })) : undefined);
 
-function sign(body) {
-  const ts = Math.floor(Date.now() / 1000);
-  return {
-    "x-slack-request-timestamp": String(ts),
-    "x-slack-signature": "v0=" + crypto.createHmac("sha256", env.SLACK_SIGNING_SECRET).update(`v0:${ts}:${body}`).digest("hex"),
-    "content-type": "application/x-www-form-urlencoded",
-  };
+// The JSON log of the inbox lives in .slack-mock/ (ignored by git). It holds exactly what the app sent, DM text included.
+const logDir = nodePath.join(root, ".slack-mock");
+fs.mkdirSync(logDir, { recursive: true });
+const logFile = nodePath.join(logDir, "calls.jsonl");
+fs.writeFileSync(logFile, "");
+
+function record(e) {
+  const id = e.kind === "response_url" ? e.url.split("/").pop() : null;
+  const user = e.kind === "api"
+    ? (e.method === "chat.postMessage" ? userOfChannel(e.body.channel) : e.method === "conversations.open" ? String(e.body.users ?? "") || null : e.method === "users.info" ? e.body.user ?? null : null)
+    : pending.get(id)?.user ?? null;
+  const entry = { n: calls.length + 1, at: new Date(e.at).toISOString(), kind: e.kind, what: e.kind === "api" ? e.method : "response_url", user, status: e.status, request: e.body, response: e.response };
+  calls.push(entry); rev++;
+  fs.appendFileSync(logFile, JSON.stringify(entry) + "\n");
 }
+
+const api = createSlackApi({
+  botToken: env.SLACK_BOT_TOKEN,
+  strictChannels: true,
+  channels: channels.map((c) => ({ id: c.id, name: c.name })),
+  lookupUser: (id) => { const u = users.find((x) => x.id === id); return u ? { name: u.name.split(" ")[0], display: u.name } : null; },
+  onCall: record,
+  onPost: (m) => add({ channel: m.channel, ...(userOfChannel(m.channel) ? { to: userOfChannel(m.channel) } : {}), kind: "bot", text: m.text, blocks: m.blocks, slackTs: m.ts }),
+  onResponse: (e) => {
+    const p = pending.get(e.url.split("/").pop());
+    const body = e.body;
+    if (p && body.replace_original) {
+      const m = messages.find((x) => x.id === p.msgId);
+      if (m) { m.text = body.text; if (body.blocks) m.blocks = withIds(body.blocks); else delete m.blocks; rev++; }
+    } else if (p) add(body.response_type === "in_channel" ? { channel: p.channel, kind: "bot", text: body.text } : { channel: p.channel, to: p.user, kind: "bot", text: body.text });
+  },
+});
+
+const sendToApp = async (path, body, contentType = "application/x-www-form-urlencoded") => {
+  const t0 = Date.now();
+  const r = await fetch(APP + path, { method: "POST", headers: signHeaders(env.SLACK_SIGNING_SECRET, body, contentType), body });
+  return { status: r.status, ms: Date.now() - t0, text: await r.text() };
+};
+const ackNote = (channel, user, what, r) => {
+  if (r.status !== 200) add({ channel, to: user, kind: "bot", text: `${what} failed with dispatch_failed (the app answered ${r.status}).` });
+  else if (r.ms > 3000) add({ channel, to: user, kind: "bot", text: `${what} failed with operation_timeout: the app took ${r.ms} ms to acknowledge, and Slack gives up after 3000 ms.` });
+};
 
 async function runCommand({ user, channel, text }) {
   const u = users.find((x) => x.id === user);
@@ -49,19 +89,52 @@ async function runCommand({ user, channel, text }) {
   const shown = String(text || "").trim();
   add({ channel, to: user, kind: "cmd", from: user, text: shown });
   const m = shown.match(/^\/sip(?:\s+(.*))?$/i);
-  if (!m) return add({ channel, to: user, kind: "bot", text: "Only /sip is a command in this mock. Try /sip join" });
+  if (!m) { add({ channel, to: user, kind: "bot", text: "Only /sip is a command in this mock. Try /sip join" }); return { status: 0, ms: 0 }; }
   const id = crypto.randomBytes(4).toString("hex");
   pending.set(id, { user, channel });
-  const body = new URLSearchParams({
-    command: "/sip", text: m[1] ?? "", user_id: user, user_name: (u?.name || "friend").split(" ")[0].toLowerCase(),
-    channel_id: channel, channel_name: c ? c.name : "directmessage", response_url: `${MOCK}/hooks/resp/${id}`, trigger_id: "mock." + id,
-  }).toString();
+  const body = slashBody({ command: "/sip", text: m[1] ?? "", userId: user, userName: firstName(u), channelId: channel, channelName: c ? c.name : "directmessage", responseUrl: `${MOCK}/hooks/resp/${id}` });
   try {
-    const r = await fetch(APP + "/api/slack/commands", { method: "POST", headers: sign(body), body });
-    if (r.status !== 200) add({ channel, to: user, kind: "bot", text: `/sip failed with dispatch_failed (the app answered ${r.status}).` });
+    const r = await sendToApp("/api/slack/commands", body);
+    ackNote(channel, user, "/sip", r);
+    return { status: r.status, ms: r.ms };
   } catch {
     add({ channel, to: user, kind: "bot", text: `/sip failed with dispatch_failed. Is the app running at ${APP}? Start it with: npm run dev -- -p ${new URL(APP).port || 3100}` });
+    return { status: 0, ms: 0 };
   }
+}
+
+/** Click a button. The action_id, block_id and value all come from the blocks the app posted, never from the caller. */
+async function pressButton({ msgId, user, blockId, actionId }) {
+  const m = messages.find((x) => x.id === msgId);
+  if (!m?.blocks) return { ok: false, error: "no_message" };
+  let found = null;
+  for (const b of m.blocks) if (b.type === "actions" && (!blockId || b.block_id === blockId)) for (const el of b.elements) if (el.action_id === actionId) found = { b, el };
+  if (!found) return { ok: false, error: "no_such_button" };
+  if (m.to && m.to !== user) return { ok: false, error: "not_your_message" };
+  const u = users.find((x) => x.id === user);
+  const id = crypto.randomBytes(4).toString("hex");
+  pending.set(id, { user, channel: m.channel, msgId: m.id });
+  const body = blockActionsBody({
+    userId: user, userName: firstName(u), channelId: m.channel, channelName: m.channel[0] === "D" ? "directmessage" : channels.find((c) => c.id === m.channel)?.name ?? "",
+    message: { ts: m.slackTs, text: m.text, blocks: m.blocks }, blockId: found.b.block_id, element: found.el, responseUrl: `${MOCK}/hooks/resp/${id}`,
+  });
+  try {
+    const r = await sendToApp("/api/slack/interactivity", body);
+    ackNote(m.channel, user, "That button", r);
+    return { ok: true, status: r.status, ms: r.ms, value: found.el.value };
+  } catch { return { ok: false, error: "app_unreachable" }; }
+}
+
+/** Find the newest message to a person that has a button with this action_id (or label), then click it. */
+function findButton(user, { actionId, label, valueEndsWith }) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.to !== user || !m.blocks) continue;
+    for (const b of m.blocks) if (b.type === "actions") for (const el of b.elements) {
+      if ((actionId && el.action_id === actionId) || (label && el.text?.text === label)) if (!valueEndsWith || String(el.value).endsWith(valueEndsWith)) return { msgId: m.id, blockId: b.block_id, actionId: el.action_id };
+    }
+  }
+  return null;
 }
 
 function resetData() {
@@ -73,56 +146,57 @@ function resetData() {
   for (const s of stmts) execSync(`npx wrangler d1 execute DB --local --command "${s}"`, { cwd: root, stdio: "ignore" });
 }
 
+// ---- the inbox page: what the app actually sent, per person ----
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function inboxPage(url) {
+  const who = new URL(url, "http://x").searchParams.get("user") || "";
+  const people = [...new Set(calls.map((c) => c.user).filter(Boolean))];
+  const rows = calls.filter((c) => !who || c.user === who).map((c) => {
+    const bad = c.kind === "api" && c.response && c.response.ok === false;
+    const text = c.request?.text ?? c.request?.blocks?.[0]?.text?.text ?? "";
+    const label = c.what === "chat.postMessage" ? (String(c.request?.channel).startsWith("D") ? `DM to ${c.user}` : `Post in ${c.request?.channel}`) : c.what === "response_url" ? (c.request?.replace_original ? "Replaced a message" : c.request?.response_type === "in_channel" ? "Reply to the channel" : "Private reply (only you see it)") : c.what;
+    return `<section class="${bad ? "bad" : ""}"><h3>#${c.n} ${esc(label)} <small>${esc(c.at)} | status ${c.status}${bad ? " | error: " + esc(c.response.error) : ""}</small></h3>${text ? `<pre class="msg">${esc(text)}</pre>` : ""}<details><summary>Exact request the app sent${c.request?.blocks || c.request?.users ? " (blocks and all)" : ""}</summary><pre>${esc(JSON.stringify(c.request, null, 2))}</pre></details><details><summary>What Slack answered</summary><pre>${esc(JSON.stringify(c.response, null, 2))}</pre></details></section>`;
+  }).join("") || "<p>Nothing yet. Type a command in the mock and come back.</p>";
+  return `<!doctype html><meta charset="utf-8"><title>Mock Slack inbox</title><style>body{font:15px/1.45 system-ui,sans-serif;background:#f7eedd;color:#2e2620;max-width:900px;margin:24px auto;padding:0 16px}section{background:#fffbf2;border:2.5px solid #2e2620;border-radius:14px;padding:10px 16px;margin:12px 0;box-shadow:4px 4px 0 #2e2620}section.bad{background:#fbe1d6}h3{margin:4px 0;font-size:15px}small{font-weight:400;opacity:.7}pre{white-space:pre-wrap;word-break:break-word;background:#f1e6cf;border-radius:8px;padding:8px;font-size:13px}pre.msg{background:#fff;border:1.5px dashed #2e2620}a{color:#2e7d6b;font-weight:700}</style><h1>Inbox: what the app sent to Slack</h1><p>Local only. Newest at the bottom. <a href="/inbox${who ? "?user=" + encodeURIComponent(who) : ""}">Refresh</a> | <a href="/_inbox.json">JSON</a> | log file: <code>.slack-mock/calls.jsonl</code></p><p>Show: <a href="/inbox">everything</a> ${people.map((p) => `| <a href="/inbox?user=${encodeURIComponent(p)}">${esc(users.find((u) => u.id === p)?.name ?? p)}</a>`).join(" ")}</p>${rows}`;
+}
+
 // ---- server ----
 const readJson = (req) => new Promise((resolve) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { try { resolve(b ? JSON.parse(b) : {}); } catch { resolve({}); } }); });
 const send = (res, obj, status = 200) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
+const channelsState = () => channels.map((c) => ({ ...c, botIn: api.state.channels.get(c.id)?.botIn !== false }));
 
 const server = http.createServer(async (req, res) => {
   const path = req.url.split("?")[0];
   try {
     if (req.method === "GET" && path === "/") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(PAGE); }
-    if (req.method === "GET" && path === "/_state") return send(res, { users, channels, messages, rev });
+    if (req.method === "GET" && path === "/inbox") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(inboxPage(req.url)); }
+    if (req.method === "GET" && path === "/_inbox.json") return send(res, { calls });
+    if (req.method === "GET" && path === "/_state") return send(res, { users, channels: channelsState(), messages, rev });
+
+    // What the app calls: the Slack Web API and response_url hooks. Same checks and error shapes as Slack.
+    if (!path.startsWith("/_")) {
+      if (await api.handle(req, res)) return;
+      return send(res, { ok: false, error: "unknown_method" }, 404);
+    }
+
     const body = await readJson(req);
-
-    // what the app calls (the Slack Web API)
-    if (path.endsWith("/conversations.open")) {
-      const ids = String(body.users || "").split(",").filter(Boolean);
-      if (ids.length > 1) {
-        return send(res, { ok: true, channel: { id: "M" + ids.sort().join("-") } });
-      }
-      return send(res, { ok: true, channel: { id: dmChannel(ids[0]) } });
+    // What the page and the tour call
+    if (path === "/_cmd") return send(res, { ok: true, ...(await runCommand(body)) });
+    if (path === "/_action") return send(res, await pressButton({ msgId: body.id, user: body.user, blockId: body.block_id, actionId: body.action_id }));
+    if (path === "/_press") {
+      const f = findButton(body.user, { actionId: body.action_id, label: body.label, valueEndsWith: body.value_ends_with });
+      return send(res, f ? await pressButton({ ...f, user: body.user }) : { ok: false, error: "no_such_button" });
     }
-    if (path.endsWith("/chat.postMessage")) {
-      const ch = String(body.channel || "");
-      if (ch.startsWith("D")) add({ channel: ch, to: ch.slice(1), kind: "bot", text: body.text || "", blocks: body.blocks });
-      else if (ch.startsWith("M")) add({ channel: ch, members: ch.slice(1).split("-"), kind: "bot", text: body.text || "" });
-      else add({ channel: ch, kind: "bot", text: body.text || "" });
-      return send(res, { ok: true });
+    if (path === "/_event") {
+      const b = body.type === "url_verification" ? eventBody("url_verification") : eventBody({ type: body.type || "app_home_opened", user: body.user || "UMAYA", channel: "D" + (body.user || "UMAYA"), tab: "home" });
+      return send(res, { ok: true, ...(await sendToApp("/api/slack/events", b, "application/json")) });
     }
-    if (path.endsWith("/users.info")) {
-      const u = users.find((x) => x.id === body.user);
-      return u ? send(res, { ok: true, user: { name: u.name.split(" ")[0].toLowerCase(), real_name: u.name, profile: { display_name: u.name, real_name: u.name } } }) : send(res, { ok: false, error: "user_not_found" });
-    }
-    if (path.startsWith("/hooks/resp/")) {
-      const p = pending.get(path.split("/").pop());
-      if (p && body.replace_original) { const m = messages.find((x) => x.id === p.msgId); if (m) { m.text = body.text; if (body.blocks) m.blocks = body.blocks; else delete m.blocks; rev++; } }
-      else if (p) add(body.response_type === "in_channel" ? { channel: p.channel, kind: "bot", text: body.text } : { channel: p.channel, to: p.user, kind: "bot", text: body.text });
-      return send(res, { ok: true });
-    }
-
-    // what the page calls
-    if (path === "/_cmd") { runCommand(body); return send(res, { ok: true }); }
-    if (path === "/_action") {
-      const m = messages.find((x) => x.id === body.id);
-      if (!m) return send(res, { ok: false }, 404);
-      const id = crypto.randomBytes(4).toString("hex");
-      pending.set(id, { user: body.user, channel: m.channel, msgId: m.id });
-      const form = new URLSearchParams({ payload: JSON.stringify({ type: "block_actions", user: { id: body.user }, response_url: `${MOCK}/hooks/resp/${id}`, actions: [{ action_id: body.action_id, value: body.value }] }) }).toString();
-      try { await fetch(APP + "/api/slack/interactivity", { method: "POST", headers: sign(form), body: form }); } catch { /* shown as a no-op */ }
-      return send(res, { ok: true });
-    }
+    if (path === "/_inject") { api.inject({ method: body.method || "*", error: body.error, times: body.times || 1, retryAfter: body.retryAfter }); return send(res, { ok: true }); }
+    if (path === "/_clear-rules") { api.clearRules(); api.setLatency(0); return send(res, { ok: true }); }
+    if (path === "/_latency") { api.setLatency(Number(body.ms) || 0); return send(res, { ok: true }); }
+    if (path === "/_bot") { api.setBotInChannel(body.channel, !!body.in); rev++; return send(res, { ok: true }); }
     if (path === "/_scheduler") {
-      // Stands in for a scheduled Slack Workflow: calls the app's run/remind route with the shared secret.
+      // Stands in for a scheduled Slack Workflow: calls the app's run/remind/feedback route with the shared secret.
       const ch = channels.find((x) => x.id === body.channel);
       if (!ch || !["remind", "run", "feedback"].includes(body.kind)) return send(res, { ok: false }, 400);
       try {
@@ -143,14 +217,14 @@ const server = http.createServer(async (req, res) => {
       users.push({ id, name });
       return send(res, { ok: true, id });
     }
-    if (path === "/_reset-chat") { messages = []; return send(res, { ok: true }); }
-    if (path === "/_reset-data") { resetData(); messages = []; return send(res, { ok: true }); }
+    if (path === "/_reset-chat") { messages = []; calls = []; fs.writeFileSync(logFile, ""); rev++; return send(res, { ok: true }); }
+    if (path === "/_reset-data") { resetData(); messages = []; calls = []; fs.writeFileSync(logFile, ""); rev++; return send(res, { ok: true }); }
     send(res, { ok: false, error: "unknown_method" }, 404);
   } catch (e) {
     send(res, { ok: false, error: String(e.message || e) }, 500);
   }
 });
-server.listen(PORT, "127.0.0.1", () => console.log(`Mock Slack is up: http://localhost:${PORT}\nThe app at ${APP} must have SLACK_API_URL=${MOCK} (restart it after changing .dev.vars).`));
+server.listen(PORT, "127.0.0.1", () => console.log(`Mock Slack is up: http://localhost:${PORT}  (inbox: http://localhost:${PORT}/inbox)\nThe app at ${APP} must have SLACK_API_URL=${MOCK} (restart it after changing .dev.vars).`));
 
 // ---- the page ----
 const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Mock Slack (local)</title><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -177,13 +251,13 @@ form button,.chip{font:inherit;font-weight:700;border:2.5px solid #2e2620;border
 .sys .txt{font-style:italic;opacity:.7}.ctx{font-size:13px;opacity:.7;margin-top:4px}.act{margin-top:6px;display:flex;gap:8px;flex-wrap:wrap}.act button{font:inherit;font-weight:700;font-size:14px;border:2px solid #2e2620;border-radius:8px;background:#fffbf2;padding:5px 12px;cursor:pointer}
 .chips{display:flex;gap:6px;padding:0 18px 12px;background:#fffbf2;flex-wrap:wrap}.chip{background:#fffbf2;padding:4px 12px;font-size:13px}
 </style></head><body>
-<div class="banner"><span><b>Mock Slack</b>. Local only. Nothing here reaches real Slack.</span><span><button id="rc">Clear chat</button> <button id="rd">Reset local data</button></span></div>
+<div class="banner"><span><b>Mock Slack</b>. Local only. Nothing here reaches real Slack.</span><span><a href="/inbox" target="_blank" style="color:#fffbf2">Inbox (exact payloads)</a> <select id="trouble" title="Make Slack misbehave"><option value="">Simulate Slack trouble...</option><option value="chat.postMessage|ratelimited">Next message: ratelimited</option><option value="chat.postMessage|channel_not_found">Next message: channel_not_found</option><option value="chat.postMessage|not_in_channel">Next message: not_in_channel</option><option value="conversations.open|user_not_found">Next DM open: user_not_found</option><option value="*|invalid_auth">Next call: invalid_auth</option></select> <button id="fail">Fail next call</button> <button id="slow">Slow Slack 2.5s</button> <button id="rc">Clear chat</button> <button id="rd">Reset local data</button></span></div>
 <div class="app"><div class="side">
 <h4>You are</h4><select id="user"></select>
 <h4>Add a person</h4><input id="newuser" placeholder="Name, then Enter">
 <h4>Channels</h4><div id="chans"></div>
 <h4>Direct messages</h4><div id="dm"></div></div>
-<div class="main"><div class="head" id="head"></div><div class="msgs" id="msgs"></div>
+<div class="main"><div class="head"><span id="head"></span><label id="botlab" style="float:right;font-weight:400;font-size:13px"><input type="checkbox" id="botin"> Bot is in this channel</label></div><div class="msgs" id="msgs"></div>
 <div class="chips" id="chips"></div>
 <form id="f"><input id="txt" autocomplete="off" placeholder="Type a command, like /sip join"><button>Send</button></form></div></div>
 <script>
@@ -217,7 +291,7 @@ function render(){
   var groups={};S.messages.forEach(function(m){if(m.members&&m.members.indexOf(user)>=0)groups[m.channel]=m.members});
   Object.keys(groups).forEach(function(gc){var names=groups[gc].filter(function(i){return i!==user}).map(function(i){return uname(i).split(" ")[0]}).join(", ");var g=document.createElement("button");g.className="item"+(chan===gc?" on":"");g.textContent="You, "+names;g.onclick=function(){chan=gc;render()};d.appendChild(g)});
   var isDm=isDmChan(chan),c=S.channels.filter(function(x){return x.id===chan})[0];
-  $("head").textContent=chan&&chan[0]==="M"?"Group message with "+(groups[chan]||[]).filter(function(i){return i!==user}).map(uname).join(", "):isDm?"Sip n' Connect (direct message)":"# "+(c?c.name:"");
+  $("head").textContent=chan&&chan[0]==="M"?"Group message with "+(groups[chan]||[]).filter(function(i){return i!==user}).map(uname).join(", "):isDm?"Sip n' Connect (direct message)":"# "+(c?c.name:"");var bl=$("botlab");bl.style.display=(!isDm&&c)?"":"none";if(c)$("botin").checked=c.botIn!==false;
 
   var box=$("msgs"),vis=S.messages.filter(function(m){return m.channel===chan&&seen(m)});
   var key=user+"|"+chan+"|"+vis.length+"|"+(vis.length?vis[vis.length-1].id:0)+"|"+S.rev;
@@ -229,7 +303,7 @@ function render(){
     var body=document.createElement("div"),nm=document.createElement("div");nm.className="name";nm.textContent=m.kind==="bot"?"Sip n' Connect":m.kind==="sys"?"Scheduler (stands in for a Slack Workflow)":uname(m.from);
     if(m.to&&!m.members&&!isDm){var o=document.createElement("span");o.className="only";o.textContent="Only visible to you";nm.appendChild(o)}
     var tx=document.createElement("div");tx.className="txt";fill(tx,m.text||"");body.appendChild(nm);body.appendChild(tx);
-    if(m.blocks){m.blocks.forEach(function(b){if(b.type==="section"||b.type==="context"){var t=b.type==="section"?b.text.text:b.elements.map(function(e){return e.text}).join(" ");if(m.blocks.indexOf(b)===0&&t===m.text)return;var d=document.createElement("div");d.className=b.type==="context"?"txt ctx":"txt";fill(d,t);body.appendChild(d)}else if(b.type==="actions"){var ar=document.createElement("div");ar.className="act";b.elements.forEach(function(el){var bt=document.createElement("button");bt.textContent=el.text.text;bt.onclick=function(){post("/_action",{id:m.id,user:user,action_id:el.action_id,value:el.value})};ar.appendChild(bt)});body.appendChild(ar)}})}row.appendChild(av);row.appendChild(body);box.appendChild(row);
+    if(m.blocks){m.blocks.forEach(function(b){if(b.type==="section"||b.type==="context"){var t=b.type==="section"?b.text.text:b.elements.map(function(e){return e.text}).join(" ");if(m.blocks.indexOf(b)===0&&t===m.text)return;var d=document.createElement("div");d.className=b.type==="context"?"txt ctx":"txt";fill(d,t);body.appendChild(d)}else if(b.type==="actions"){var ar=document.createElement("div");ar.className="act";b.elements.forEach(function(el){var bt=document.createElement("button");bt.textContent=el.text.text;bt.onclick=function(){post("/_action",{id:m.id,user:user,block_id:b.block_id,action_id:el.action_id})};ar.appendChild(bt)});body.appendChild(ar)}})}row.appendChild(av);row.appendChild(body);box.appendChild(row);
   });
   box.scrollTop=box.scrollHeight;
   var ch=$("chips");ch.innerHTML="";["/sip setup","/sip join","/sip me","/sip pause","/sip resume","/sip run","/sip history","/sip feedback","/sip wall"].forEach(function(t){var b=document.createElement("button");b.type="button";b.className="chip";b.textContent=t;b.onclick=function(){send(t)};ch.appendChild(b)});
@@ -241,6 +315,9 @@ function poll(){fetch("/_state").then(function(r){return r.json()}).then(functio
 $("user").onchange=function(e){user=e.target.value;if(isDmChan(chan))chan="D"+user;sig="";render()};
 $("f").onsubmit=function(e){e.preventDefault();var t=$("txt").value.trim();if(t){send(t);$("txt").value=""}};
 $("newuser").onkeydown=function(e){if(e.key==="Enter"){post("/_user",{name:e.target.value}).then(function(r){if(r.ok){user=r.id;e.target.value="";poll()}})}};
+$("botin").onchange=function(e){post("/_bot",{channel:chan,in:e.target.checked})};
+$("fail").onclick=function(){var v=$("trouble").value;if(!v)return;var p=v.split("|");post("/_inject",{method:p[0],error:p[1],retryAfter:1})};
+var slowOn=false;$("slow").onclick=function(){slowOn=!slowOn;post("/_latency",{ms:slowOn?2500:0});$("slow").textContent=slowOn?"Slack is slow (click to undo)":"Slow Slack 2.5s"};
 $("rc").onclick=function(){post("/_reset-chat").then(function(){sig="";poll()})};
 $("rd").onclick=function(){if(confirm("Delete all local Circles, people, rounds and pairs from your local database? Seed starters stay."))post("/_reset-data").then(function(){sig="";poll()})};
 poll();setInterval(poll,1000);
