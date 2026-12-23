@@ -2,6 +2,43 @@
 
 Random coffee-chat pairing for Slack — opt in, get matched with someone in your Circle, say hi, and pick your own time.
 
+## Two branches, three ways to run it
+
+| Branch | What it is |
+|---|---|
+| `main` | The full product: real Slack integration **and** the local mock-Slack test harness. One branch does both jobs. The only switch between "talk to real Slack" and "talk to the mock" is the `SLACK_API_URL` environment variable (set = mock, unset = real Slack). The app runs the same code either way. |
+| `web-only` | A branch off `main` for a no-Slack pilot with a person in the middle: people join from a web link, the organizer runs a round and copies each hello by hand. No Slack secrets needed. Slash commands, buttons, reminders and feedback DMs are parked. |
+
+| Run mode | Branch | Slack secrets | `SLACK_API_URL` | How |
+|---|---|---|---|---|
+| **Production, real Slack** | `main` | real `SLACK_BOT_TOKEN` + `SLACK_SIGNING_SECRET` | unset | Deploy to Webflow Cloud, create the Slack app from `slack/manifest.json`, point its URLs at `/api/slack/*`. See "Switching to a real Slack workspace". |
+| **Local dev, against the mock** | `main` | throwaway local values in `.dev.vars` | `http://localhost:4010` | `npm run dev -- -p 3100`, then `npm run slack:mock` (or `npm run slack:tour` for a guided run), then `npm run test:local`. |
+| **Web-only manual pilot** | `web-only` | none | n/a | See below. |
+
+### The web-only pilot
+
+For trying the idea with real people before any Slack app exists. Nothing here calls Slack: with no `SLACK_BOT_TOKEN` and `SLACK_SIGNING_SECRET` set, every Slack code path is switched off.
+
+1. An organizer opens `/start`, names a Circle and says who they are. They land on the Circle page with a **join link** to share.
+2. People open `/join/<circleId>`, give a name, a short intro and (optionally) a Slack handle, and land on `/me`. `/me` is the same page as on `main`: edit your intro, pause, skip the next round, add a photo.
+3. The organizer runs a round from the Circle page. Pairs are written to the database and **nothing is sent**. They get a **Round announcements** page: one ready-to-send hello per person (both intros, two starters), a copy button for each, and **Copy all**. They send those over Slack or however they like.
+
+```bash
+git checkout web-only
+npm install
+cp .dev.vars.example .dev.vars   # delete every SLACK_* line; keep MAGIC_LINK_SECRET and APP_BASE_URL
+npm run db:migrate:local
+npm run dev -- -p 3200           # APP_BASE_URL should be http://localhost:3200
+npm run test:web-only            # checks the whole pilot flow against that server
+```
+
+What to know before you rely on it:
+- **Identity is a cookie.** Nobody signs in; each person gets a signed session cookie that lasts two weeks. Lose the browser or clear cookies and that person is locked out of their page, and joining again makes a second entry. That is fine for a short pilot.
+- **Same schema as `main`.** A web person's `slack_user_id` is `web:<uuid>`, with `@handle` appended when they gave one. A web Circle's `slack_channel_id` is `web:<circleId>`. Nothing in the database changed.
+- **No cadence, no reminders, no feedback DMs.** The organizer runs every round by hand.
+- **Parked, not deleted.** The Slack routes (`/api/slack/*`, `/api/rounds/remind`, `/api/rounds/feedback`) answer `404 slack_not_enabled`, so the build stays whole.
+- **Needs only** `MAGIC_LINK_SECRET` and `APP_BASE_URL`. The `/start` and `/join` routes switch themselves off if Slack secrets are present.
+
 ## What it does
 
 People opt into a **Circle** (one Slack channel = one Circle). On a cadence, the app pairs members at random, DMs the first hello with each person's short intro and a couple of conversation starters, then steps back so the pair picks their own time. It's not only 1:1 — Circles also build community through a shared wall (opt-in selfies, highlights, member-submitted questions) and a self-improving starter library. People pause or skip a round *before* pairing, never after.
