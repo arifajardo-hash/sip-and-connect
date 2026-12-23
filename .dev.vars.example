@@ -1,3 +1,4 @@
+# Web-only pilot (branch web-only): delete every SLACK_* line below. Only MAGIC_LINK_SECRET and APP_BASE_URL are needed.
 # Copy to .dev.vars (never commit). Names only; fill values locally.
 SLACK_BOT_TOKEN=
 SLACK_SIGNING_SECRET=

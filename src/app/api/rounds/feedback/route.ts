@@ -1,3 +1,4 @@
+import { slackEnabled, slackOff } from "@/lib/mode";
 import { askForFeedback, type FeedbackResult } from "@/lib/feedback";
 import { readTarget, secretOk } from "@/lib/scheduler";
 
@@ -7,6 +8,7 @@ import { readTarget, secretOk } from "@/lib/scheduler";
  * "did you connect?" once.
  */
 export async function POST(req: Request) {
+  if (!slackEnabled()) return slackOff();
   if (!(await secretOk(req))) return new Response("Unauthorized", { status: 401 });
   const t = await readTarget(req);
   if (t instanceof Response) return t;

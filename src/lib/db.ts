@@ -7,6 +7,10 @@ export type ParticipantInCircle = Participant & { circle_name: string };
 const db = () => getEnv().DB;
 const now = () => new Date().toISOString();
 
+export function circleById(id: string) {
+  return db().prepare("SELECT * FROM circles WHERE id = ?").bind(id).first<Circle>();
+}
+
 export function circleByChannel(channelId: string) {
   return db().prepare("SELECT * FROM circles WHERE slack_channel_id = ?").bind(channelId).first<Circle>();
 }

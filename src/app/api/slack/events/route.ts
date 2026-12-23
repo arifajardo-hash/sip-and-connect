@@ -1,6 +1,8 @@
+import { slackEnabled, slackOff } from "@/lib/mode";
 import { verifySlackSignature } from "@/lib/slack";
 
 export async function POST(req: Request) {
+  if (!slackEnabled()) return slackOff();
   const raw = await req.text();
   if (!(await verifySlackSignature(req, raw))) return new Response("Unauthorized", { status: 401 });
   let body: { type?: string; challenge?: string };

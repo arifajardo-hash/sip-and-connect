@@ -41,7 +41,7 @@ export default async function Me() {
         </div>
 
         {mine.length === 0 ? (
-          <EmptyState title={ui.empty.circle.title} body="Type /sip join in a Circle's channel to pull up a chair." />
+          <EmptyState title={ui.empty.circle.title} body="Open a Circle's join link, or ask your organizer for one." />
         ) : (
           <>
             <div style={{ maxWidth: 680 }}>

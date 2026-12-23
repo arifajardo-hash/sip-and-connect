@@ -10,7 +10,10 @@ import { Stamp, StateStamp } from "@/components/Stamp";
 import { getSession } from "@/lib/auth";
 import { organizedCircle, reportFor } from "@/lib/dashboard";
 import { ui } from "@/lib/copy";
+import { slackEnabled } from "@/lib/mode";
+import { announcementsFor } from "@/lib/web";
 import { Controls } from "./Controls";
+import { JoinLink } from "./JoinLink";
 
 export const metadata: Metadata = { title: "Circle setup · Sip & Connect", robots: { index: false } };
 
@@ -35,6 +38,8 @@ export default async function CircleSetup({ params }: { params: Promise<{ circle
     );
   }
   const r = await reportFor(circle);
+  const web = !slackEnabled();
+  const hasRound = web && !!(await announcementsFor(circle.id));
   const active = r.people.filter((p) => p.status === "active").length;
   const paused = r.people.length - active;
 
@@ -48,17 +53,25 @@ export default async function CircleSetup({ params }: { params: Promise<{ circle
             <p className="muted">{ui.circlePage.sub}</p>
           </div>
           <div className="row">
+            {hasRound && <Button variant="secondary" href={`/circle/${r.circle.id}/round`}>Round announcements</Button>}
             <Button variant="secondary" href="/dashboard">{ui.hub.allCircles}</Button>
             <Button variant="secondary" href="/me">My page</Button>
           </div>
         </div>
         {r.circle.status === "paused" && <div><StateStamp state="paused" /></div>}
 
+        {web && (
+          <Card tilt={0.4} pin="tape" tape="poppy" tapeAngle={-3} className="stack">
+            <h3>Share this link to invite people</h3>
+            <JoinLink circleId={r.circle.id} />
+          </Card>
+        )}
+
         <section className="stack" aria-label={r.circle.name}>
           <div className="row" style={{ alignItems: "flex-start" }}>
             <Card tilt={-0.6} pin="tape" tape="honey" className="stack" style={{ flex: "1 1 280px" }}>
               <h3>Settings</h3>
-              <Controls circleId={r.circle.id} cadence={r.circle.cadence} status={r.circle.status} />
+              <Controls circleId={r.circle.id} cadence={r.circle.cadence} status={r.circle.status} webOnly={web} />
             </Card>
             <Card tilt={0.5} pin="pin" className="stack" style={{ flex: "1 1 240px" }}>
               <h3>Who&apos;s in</h3>

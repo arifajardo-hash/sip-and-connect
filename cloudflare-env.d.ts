@@ -5,8 +5,9 @@ interface CloudflareEnv {
   BUCKET: R2Bucket;
   ASSETS: Fetcher;
   // Secrets (set in the Webflow Cloud dashboard; .dev.vars locally)
-  SLACK_BOT_TOKEN: string;
-  SLACK_SIGNING_SECRET: string;
+  /** Optional: with no Slack secrets the app runs as the web-only pilot. */
+  SLACK_BOT_TOKEN?: string;
+  SLACK_SIGNING_SECRET?: string;
   MAGIC_LINK_SECRET: string;
   RUN_SECRET: string;
   APP_BASE_URL: string;

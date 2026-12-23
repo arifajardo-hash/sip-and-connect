@@ -1,3 +1,4 @@
+import { slackEnabled, slackOff } from "@/lib/mode";
 import { participantById, updateParticipant } from "@/lib/db";
 import { FB, feedbackMessage, pairForMember, receivedStarter, setConnected, setRating, voteStarter } from "@/lib/feedback";
 import { ACTION } from "@/lib/reminders";
@@ -47,6 +48,7 @@ async function handle(p: Payload) {
 }
 
 export async function POST(req: Request) {
+  if (!slackEnabled()) return slackOff();
   // Raw body first, verify, then parse the single payload= field. Never req.json().
   const raw = await req.text();
   if (!(await verifySlackSignature(req, raw))) return new Response("Unauthorized", { status: 401 });

@@ -15,7 +15,7 @@ export async function GET(req: Request) {
     return NextResponse.redirect(appUrl("/link-expired"), 303);
   }
   const res = NextResponse.redirect(appUrl(claims.dest), 303);
-  res.cookies.set(SESSION_COOKIE, await signSession(claims.sub), sessionCookieOptions);
+  res.cookies.set(SESSION_COOKIE, await signSession(claims.sub), sessionCookieOptions());
   res.headers.set("Cache-Control", "no-store");
   return res;
 }

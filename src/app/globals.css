@@ -423,3 +423,7 @@ html[data-loading] body *:not(.site-loader, .site-loader *) { animation-play-sta
 }
 
 .profile-card { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+
+.announce-text{white-space:pre-wrap;word-break:break-word;font:inherit;margin:0;padding:12px 14px;background:var(--kraft);border:2px dashed var(--line);border-radius:14px}
+.join-link{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.join-link code{padding:6px 10px;background:var(--kraft);border:2px solid var(--ink);border-radius:10px;word-break:break-all}

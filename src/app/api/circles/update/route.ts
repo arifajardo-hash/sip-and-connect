@@ -2,6 +2,7 @@ import { authErrorResponse, requireOrganizer } from "@/lib/auth";
 import { getEnv } from "@/lib/env";
 import { runRound } from "@/lib/rounds";
 import { postToChannel } from "@/lib/slack";
+import { slackEnabled } from "@/lib/mode";
 import { slackCopy } from "@/lib/copy";
 import type { Circle } from "@/lib/db";
 
@@ -33,6 +34,7 @@ export async function POST(req: Request) {
 
     // Tell the channel. A failed post (the bot isn't in the channel) doesn't undo the change; we say so.
     let noticed = true;
+    if (!slackEnabled()) notices.length = 0; // web-only: nobody to notify in a channel
     for (const n of notices) { try { await postToChannel(circle.slack_channel_id, n); } catch { noticed = false; } }
 
     const round = body.runRound === true ? await runRound(circle.id, { force: true }) : undefined;

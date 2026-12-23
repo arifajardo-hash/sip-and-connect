@@ -1,3 +1,4 @@
+import { slackEnabled, slackOff } from "@/lib/mode";
 import { buildMagicLink } from "@/lib/auth";
 import { addParticipant, circleByChannel, createCircle, participantsForUser } from "@/lib/db";
 import { afterAck, canStartCircle, displayName, dm, respond, verifySlackSignature } from "@/lib/slack";
@@ -55,6 +56,7 @@ async function handle(c: Cmd) {
 }
 
 export async function POST(req: Request) {
+  if (!slackEnabled()) return slackOff();
   // Raw body first, verify, then parse. Never req.json().
   const raw = await req.text();
   if (!(await verifySlackSignature(req, raw))) return new Response("Unauthorized", { status: 401 });

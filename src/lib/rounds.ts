@@ -2,13 +2,14 @@ import { getEnv } from "./env";
 import { matchPeople, pickStarters } from "./pairing";
 import { dm, slackEscape } from "./slack";
 import { slackCopy } from "./copy";
+import { slackEnabled } from "./mode";
 import type { Circle, Participant } from "./db";
 
 const K_RECENT_ROUNDS = 2;
 const db = () => getEnv().DB;
 
 export type RoundResult =
-  | { status: "paired"; circleId: string; circleName: string; roundId: string; pairs: number; people: number; delivered: number; failed: number }
+  | { status: "paired"; circleId: string; circleName: string; roundId: string; pairs: number; people: number; delivered: number; failed: number; manual: boolean }
   | { status: "not_enough" | "paused" | "ran_recently" | "missing" | "error"; circleId: string };
 
 export function isOrganizer(circle: Pick<Circle, "organizer_slack_ids">, slackUserId: string): boolean {
@@ -94,7 +95,9 @@ export async function runRound(circleId: string, opts: { force?: boolean } = {})
   stmts.push(db().prepare("UPDATE participants SET opt_out_next_round = 0 WHERE circle_id = ?").bind(circleId));
   await db().batch(stmts);
 
+  // Web-only pilot: pairs are written, nothing is sent. The organizer copies each hello from the Round announcements page.
+  const manual = !slackEnabled();
   let delivered = 0, failed = 0;
-  for (const p of plan) (await deliver(p.members, p.starters)) ? delivered++ : failed++;
-  return { status: "paired", circleId, circleName: circle.name, roundId, pairs: groups.length, people: eligible.length, delivered, failed };
+  if (!manual) for (const p of plan) (await deliver(p.members, p.starters)) ? delivered++ : failed++;
+  return { status: "paired", circleId, circleName: circle.name, roundId, pairs: groups.length, people: eligible.length, delivered, failed, manual };
 }

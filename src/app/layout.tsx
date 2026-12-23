@@ -8,7 +8,7 @@ const nunito = Nunito({ subsets: ["latin"], weight: ["400", "600", "700"], style
 
 export const metadata: Metadata = {
   title: "Sip & Connect",
-  description: "Random coffee chats for your Slack Circle. Pull up a chair.",
+  description: "Random coffee chats for your Circle. Pull up a chair.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

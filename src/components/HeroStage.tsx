@@ -9,6 +9,7 @@ import { PunchCard } from "./PunchCard";
 import { TearLine, Ticket } from "./Ticket";
 import { Cup, Pair, Pause, Ticket as TicketIcon } from "./icons";
 import { EmptyState } from "./EmptyState";
+import { Button } from "@/components/Button";
 import { ui } from "@/lib/copy";
 
 type Tab = "brew" | "how" | "circle";
@@ -19,7 +20,7 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 const POUR_MS = 900;
 
-function HowItWorks() {
+function HowItWorks({ web }: { web: boolean }) {
   return (
     <div className="stack stage-settle">
       <h2>How a round works</h2>
@@ -28,13 +29,13 @@ function HowItWorks() {
           <span className="step-badge" aria-hidden="true">01</span>
           <Cup size={32} />
           <h3>Pull up a chair</h3>
-          <p>Join your Circle from its Slack channel and write a line or two about you. That&apos;s the whole signup.</p>
+          <p>{web ? "Open your Circle's link and write a line or two about you. That's the whole signup." : "Join your Circle from its Slack channel and write a line or two about you. That's the whole signup."}</p>
         </Card>
         <Card tilt={1.2} pin="tape" tape="mist" tapeAngle={4} at={62} className="stack" style={{ width: 245, marginTop: 24 }}>
           <span className="step-badge" aria-hidden="true">02</span>
           <Pair size={32} />
           <h3>Meet someone new</h3>
-          <p>Each round we pair you with a Circle-mate and send a hello with a couple of things to get you started.</p>
+          <p>{web ? "Each round we pair you with a Circle-mate. Your organizer sends you a hello with a couple of things to get you started." : "Each round we pair you with a Circle-mate and send a hello with a couple of things to get you started."}</p>
         </Card>
         <Card tilt={-0.8} pin="tape" tape="honey" tapeAngle={-6} at={30} className="stack" style={{ width: 320, marginTop: 6 }}>
           <span className="step-badge" aria-hidden="true">03</span>
@@ -48,24 +49,35 @@ function HowItWorks() {
   );
 }
 
-function BrewACircle() {
+function BrewACircle({ web }: { web: boolean }) {
   return (
     <div className="split stage-settle" style={{ maxWidth: 860, margin: "0 auto" }}>
       <div className="stack">
         <h2>{ui.cta.startCircle}</h2>
         <p>Three steps, two minutes, no meeting about the meeting.</p>
         <ol className="steps">
-          <li><span>Add the Sip &amp; Connect bot to your channel.</span></li>
-          <li><span>Type <strong>/sip setup</strong>.</span></li>
-          <li><span>Ask people to type <strong>/sip join</strong>.</span></li>
+          {web ? (
+            <>
+              <li><span>Name your Circle and say who you are.</span></li>
+              <li><span>Share the join link with your people.</span></li>
+              <li><span>Run a round and send each hello.</span></li>
+            </>
+          ) : (
+            <>
+              <li><span>Add the Sip &amp; Connect bot to your channel.</span></li>
+              <li><span>Type <strong>/sip setup</strong>.</span></li>
+              <li><span>Ask people to type <strong>/sip join</strong>.</span></li>
+            </>
+          )}
         </ol>
+        {web && <div><Button variant="stamp" href="/start">{ui.cta.startCircle}</Button></div>}
       </div>
       <EmptyState tilt={1.5} title={ui.empty.circle.title} body={ui.empty.circle.body} />
     </div>
   );
 }
 
-function WhatsACircle() {
+function WhatsACircle({ web }: { web: boolean }) {
   return (
     <div className="split stage-settle" style={{ maxWidth: 860, margin: "0 auto" }}>
       <div className="stack">
@@ -73,7 +85,7 @@ function WhatsACircle() {
           <h2>One channel, one Circle</h2>
           <Swash width={210} />
         </div>
-        <p>A Circle is a Slack channel. Whoever opts in from it is in the pool, and pairs only form inside it. Your history stays yours.</p>
+        <p>{web ? "A Circle is a group with its own join link. Whoever joins is in the pool, and pairs only form inside it. Your history stays yours." : "A Circle is a Slack channel. Whoever opts in from it is in the pool, and pairs only form inside it. Your history stays yours."}</p>
       </div>
       <Ticket tilt={-1}>
         <h3>Maya&apos;s punch card</h3>
@@ -86,7 +98,7 @@ function WhatsACircle() {
 }
 
 /** Top block plus one stage. The two learn buttons behave as tabs and pour their content into the stage in place. */
-export function HeroStage() {
+export function HeroStage({ web = false }: { web?: boolean }) {
   const [selected, setSelected] = useState<Tab | null>(null);
   const [shown, setShown] = useState<Tab | null>(null);
   const [pouring, setPouring] = useState(false);
@@ -122,7 +134,7 @@ export function HeroStage() {
       <section className="hero-top container stack">
         <h1 className="hero-title pop" style={{ "--i": 0 } as React.CSSProperties}>You two should talk.</h1>
         <p className="pop" style={{ fontSize: 19, "--i": 1 } as React.CSSProperties}>
-          Sip &amp; Connect pairs you with someone in your Slack channel, says the first hello, then gets out of the way. You pick the time.
+          {web ? "Sip & Connect pairs you with someone in your Circle, says the first hello, then gets out of the way. You pick the time." : "Sip & Connect pairs you with someone in your Slack channel, says the first hello, then gets out of the way. You pick the time."}
         </p>
         <div className="row pop" style={{ gap: 16, "--i": 2 } as React.CSSProperties}>
           <div className="tabs" role="tablist" aria-label="Learn more">
@@ -162,11 +174,11 @@ export function HeroStage() {
           {pouring ? (
             <Loader variant="pour" pace={0.3} />
           ) : shown === "brew" ? (
-            <BrewACircle key="brew" />
+            <BrewACircle key="brew" web={web} />
           ) : shown === "how" ? (
-            <HowItWorks key="how" />
+            <HowItWorks key="how" web={web} />
           ) : shown === "circle" ? (
-            <WhatsACircle key="circle" />
+            <WhatsACircle key="circle" web={web} />
           ) : (
             <div className="stage-card" key="match">
               <MatchCard

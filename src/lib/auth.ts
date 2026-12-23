@@ -1,9 +1,11 @@
+import { slackEnabled } from "./mode";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import { getEnv } from "./env";
 
 const MAGIC_TTL_SECONDS = 15 * 60;
-const SESSION_TTL_SECONDS = 30 * 60;
+/** Slack mode: 30 minutes, since a fresh link is one command away. Web-only mode has no links to re-issue, so a session lasts two weeks. */
+const sessionTtl = () => (slackEnabled() ? 30 * 60 : 14 * 24 * 3600);
 export const SESSION_COOKIE = "sc_session";
 
 // Pages a magic link may land on. The destination is a claim inside the signed token.
@@ -73,17 +75,17 @@ export async function signSession(sub: string): Promise<string> {
     .setSubject(sub)
     .setAudience("session")
     .setIssuedAt()
-    .setExpirationTime(`${SESSION_TTL_SECONDS}s`)
+    .setExpirationTime(`${sessionTtl()}s`)
     .sign(key(getEnv().MAGIC_LINK_SECRET));
 }
 
-export const sessionCookieOptions = {
+export const sessionCookieOptions = () => ({
   httpOnly: true,
   secure: process.env.NODE_ENV === "production",
   sameSite: "lax" as const,
   path: "/",
-  maxAge: SESSION_TTL_SECONDS,
-};
+  maxAge: sessionTtl(),
+});
 
 export type Session = { slackUserId: string };
 

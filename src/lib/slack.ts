@@ -23,7 +23,9 @@ export async function verifySlackSignature(req: Request, rawBody: string): Promi
   if (!Number.isFinite(age) || age > MAX_SKEW_SECONDS) return false;
   const sigBytes = hexToBytes(sig.slice(3));
   if (!sigBytes) return false;
-  const key = await crypto.subtle.importKey("raw", enc.encode(getEnv().SLACK_SIGNING_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  const secret = getEnv().SLACK_SIGNING_SECRET;
+  if (!secret) return false;
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
   // subtle.verify compares in constant time
   return crypto.subtle.verify("HMAC", key, sigBytes, enc.encode(`v0:${ts}:${rawBody}`));
 }
@@ -41,6 +43,8 @@ export function afterAck(work: Promise<unknown>): void {
 const apiBase = () => (getEnv().SLACK_API_URL ?? "https://slack.com/api").replace(/\/+$/, "");
 
 async function api<T = Record<string, unknown>>(method: string, body: Record<string, unknown>, retried = false): Promise<T> {
+  // Web-only mode: no token means no Slack call, ever.
+  if (!getEnv().SLACK_BOT_TOKEN) throw new Error(`slack ${method}: not_configured`);
   const res = await fetch(`${apiBase()}/${method}`, {
     method: "POST",
     headers: { "Content-Type": "application/json; charset=utf-8", Authorization: `Bearer ${getEnv().SLACK_BOT_TOKEN}` },

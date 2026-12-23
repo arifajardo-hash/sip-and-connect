@@ -1,3 +1,4 @@
+import { slackEnabled, slackOff } from "@/lib/mode";
 import { remindCircle, type ReminderResult } from "@/lib/reminders";
 import { readTarget, secretOk } from "@/lib/scheduler";
 
@@ -6,6 +7,7 @@ import { readTarget, secretOk } from "@/lib/scheduler";
  * Body: same as /api/rounds/run, plus an optional `day` (for example "Friday") to name the pairing day.
  */
 export async function POST(req: Request) {
+  if (!slackEnabled()) return slackOff();
   if (!(await secretOk(req))) return new Response("Unauthorized", { status: 401 });
   const t = await readTarget(req);
   if (t instanceof Response) return t;

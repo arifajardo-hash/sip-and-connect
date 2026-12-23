@@ -11,7 +11,7 @@ export default function LinkExpired() {
         <Card tilt={-1} className="stack" style={{ maxWidth: 480 }}>
           <Stamp tone="sage" rotate={3} thunk>Expired</Stamp>
           <h1>{ui.expired.title}</h1>
-          <p>Grab a fresh one in Slack with <strong>/sip me</strong>.</p>
+          <p>Open your Circle&apos;s join link again, or in Slack type <strong>/sip me</strong> for a fresh one.</p>
         </Card>
       </main>
     </>
