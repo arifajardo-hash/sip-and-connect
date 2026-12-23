@@ -7,8 +7,8 @@ const SESSION_TTL_SECONDS = 30 * 60;
 export const SESSION_COOKIE = "sc_session";
 
 // Pages a magic link may land on. The destination is a claim inside the signed token.
-const ALLOWED_DESTS = ["/me", "/history", "/feedback", "/dashboard"];
-const WALL_DEST = /^\/wall\/[A-Za-z0-9_-]+$/;
+const ALLOWED_DESTS = ["/me", "/dashboard"];
+const WALL_DEST = /^\/(wall|circle)\/[A-Za-z0-9_-]+$/; // a Circle's wall, or its setup page
 
 export function isAllowedDest(dest: unknown): dest is string {
   return typeof dest === "string" && (ALLOWED_DESTS.includes(dest) || WALL_DEST.test(dest));

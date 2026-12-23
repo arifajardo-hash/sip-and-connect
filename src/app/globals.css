@@ -404,3 +404,22 @@ html[data-loading] body *:not(.site-loader, .site-loader *) { animation-play-sta
   .pop { animation: pop 0.6s cubic-bezier(0.3, 1.5, 0.5, 1) calc(var(--i, 0) * 90ms) both; }
   @keyframes pop { 0% { opacity: 0; transform: scale(0.9); } 60% { opacity: 1; transform: scale(1.02); } 100% { opacity: 1; transform: scale(1); } }
 }
+
+/* /me hub: each Circle keeps its own pause and skip on the right */
+.circle-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.circle-controls { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.textlink { color: var(--pine); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 2px; }
+.textlink:hover { text-decoration-color: var(--poppy); }
+.met-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.met-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1.5px dashed var(--line); }
+.met-row:last-child { border-bottom: 0; padding-bottom: 0; }
+
+/* Native <dialog> as a sticker card */
+.modal { width: min(560px, calc(100vw - 32px)); margin: auto; padding: 24px; background: var(--mist); color: var(--ink); border: 2.5px solid var(--ink); border-radius: 22px; box-shadow: 6px 6px 0 var(--ink); }
+.modal::backdrop { background: color-mix(in srgb, var(--ink) 45%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  .modal[open] { animation: modal-pop .22s cubic-bezier(.3,1.5,.5,1); }
+  @keyframes modal-pop { from { transform: scale(.94); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+}
+
+.profile-card { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
