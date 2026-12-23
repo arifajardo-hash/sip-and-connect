@@ -128,8 +128,16 @@ for (const u of Object.keys(people)) {
   say(`${nameOf(u)} saves an intro on /me -> ${r.status}`);
 }
 
-head("Maya runs a round with /sip run");
-await cmd("UMAYA", "run");
+head("Maya runs a round from her Circle's setup page");
+const circleId = sql(`SELECT id FROM circles WHERE slack_channel_id='${CH}'`)[0].id;
+await cmd("UMAYA", "setup");
+const setupCalls = await show();
+const orgLink = (setupCalls.map((c) => c.request?.text || "").join("\n").match(/https?:\/\/[^\s|>]+\/api\/magic\/verify\?token=[^\s|>]+/) || [])[0];
+if (!orgLink) { say("No setup link arrived. Stopping."); stop(); process.exit(1); }
+const org = await login(orgLink);
+say(`Maya opens her setup link -> ${org.status} to ${org.where}`);
+const run = await fetch(APP + "/api/circles/update", { method: "POST", headers: { "content-type": "application/json", cookie: org.cookie }, body: JSON.stringify({ circleId, runRound: true }) });
+say(`Maya presses "Run a round" on the setup page -> ${run.status}`);
 await show(1500);
 say("Each person got their own DM (no group chats). Match DMs carry no buttons by design: nobody can reject a match.");
 
@@ -143,14 +151,17 @@ await press("UPRIYA", "pause_me", "Pause me");
 await show();
 const row = (u) => sql(`SELECT status, opt_out_next_round o FROM participants WHERE slack_user_id='${u}'`)[0];
 say(`In the database now: Sam sitting out = ${row("USAM").o}, Priya status = ${row("UPRIYA").status}`);
-await cmd("UPRIYA", "resume");
-await show();
+{
+  const pid = sql(`SELECT id FROM participants WHERE slack_user_id='UPRIYA'`)[0].id;
+  const r = await fetch(APP + "/api/me", { method: "POST", headers: { "content-type": "application/json", cookie: cookies.UPRIYA }, body: JSON.stringify({ participantId: pid, status: "active" }) });
+  say(`Priya hops back in from her page -> ${r.status}`);
+}
 
 head("Feedback goes out after the round (the third workflow)");
 await post("/_scheduler", { kind: "feedback", channel: CH });
 await show(1500);
 
-head("Maya answers: connected, 4 out of 5, and "Good one" on a starter");
+head("Maya answers: connected, 4 out of 5, and [Good one] on a starter");
 await press("UMAYA", "fb_connected", "We connected");
 await press("UMAYA", "fb_rate_4", "4");
 await press("UMAYA", "vote_up", "Good one");
@@ -159,8 +170,8 @@ const pr = sql("SELECT status, value_rating r FROM pairs WHERE value_rating IS N
 const votes = sql("SELECT count(*) n FROM starter_votes")[0].n;
 say(`In the database now: ${pr.length ? pr.map((p) => `pair ${p.status}${p.r ? `, rating ${p.r}` : ""}`).join("; ") : "no pair answered"}; starter votes: ${votes}`);
 
-head("Maya opens her pages: /history, /feedback, /dashboard");
-for (const p of ["/history", "/feedback", "/dashboard"]) {
+head("Maya opens her pages: /me (history is on it), her Circle setup, and her Circles list");
+for (const p of ["/me", `/circle/${circleId}`, "/dashboard"]) {
   const r = await fetch(APP + p, { headers: { cookie: cookies.UMAYA }, redirect: "manual" });
   const html = await r.text();
   const title = (html.match(/<h1[^>]*>(.*?)<\/h1>/s) || [])[1]?.replace(/<[^>]+>/g, "") ?? "";

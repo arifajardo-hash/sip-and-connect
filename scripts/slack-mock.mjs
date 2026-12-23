@@ -25,10 +25,10 @@ const PORT = Number(new URL(MOCK).port);
 // ---- the pretend workspace ----
 const users = [
   { id: "UMAYA", name: "Maya Chen" }, { id: "USAM", name: "Sam Ortiz" }, { id: "UPRIYA", name: "Priya Nair" },
-  { id: "UALEX", name: "Alex Rivera" }, { id: "UJO", name: "Jo Park" }, { id: "UDEV", name: "Dev Patel" },
+  { id: "UALEX", name: "Alex Rivera" }, { id: "UJO", name: "Jo Park" }, { id: "UDEV", name: "Dev Patel", admin: true }, // Dev is a workspace admin
 ];
 const channels = [
-  { id: "CDESIGN01", name: "design-crit" }, { id: "CSIPTEST1", name: "sip-test" }, { id: "CBOOKCLUB", name: "book-club" },
+  { id: "CDESIGN01", name: "design-crit", creator: "USAM" }, { id: "CSIPTEST1", name: "sip-test", creator: "UMAYA" }, { id: "CBOOKCLUB", name: "book-club", creator: "UALEX" },
 ];
 let messages = [];
 let seq = 0;
@@ -59,8 +59,8 @@ function record(e) {
 const api = createSlackApi({
   botToken: env.SLACK_BOT_TOKEN,
   strictChannels: true,
-  channels: channels.map((c) => ({ id: c.id, name: c.name })),
-  lookupUser: (id) => { const u = users.find((x) => x.id === id); return u ? { name: u.name.split(" ")[0], display: u.name } : null; },
+  channels: channels.map((c) => ({ id: c.id, name: c.name, creator: c.creator })),
+  lookupUser: (id) => { const u = users.find((x) => x.id === id); return u ? { name: u.name.split(" ")[0], display: u.name, admin: !!u.admin } : null; },
   onCall: record,
   onPost: (m) => add({ channel: m.channel, ...(userOfChannel(m.channel) ? { to: userOfChannel(m.channel) } : {}), kind: "bot", text: m.text, blocks: m.blocks, slackTs: m.ts }),
   onResponse: (e) => {
@@ -140,7 +140,7 @@ function findButton(user, { actionId, label, valueEndsWith }) {
 function resetData() {
   const stmts = [
     "DELETE FROM pair_starters", "DELETE FROM starter_votes", "DELETE FROM pairs", "DELETE FROM rounds",
-    "DELETE FROM circle_wall", "DELETE FROM feedback", "DELETE FROM participants", "DELETE FROM circles",
+    "DELETE FROM circle_wall", "DELETE FROM feedback", "DELETE FROM profiles", "DELETE FROM participants", "DELETE FROM circles",
     "DELETE FROM conversation_starters WHERE source='community'",
   ];
   for (const s of stmts) execSync(`npx wrangler d1 execute DB --local --command "${s}"`, { cwd: root, stdio: "ignore" });
@@ -163,7 +163,8 @@ function inboxPage(url) {
 // ---- server ----
 const readJson = (req) => new Promise((resolve) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { try { resolve(b ? JSON.parse(b) : {}); } catch { resolve({}); } }); });
 const send = (res, obj, status = 200) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
-const channelsState = () => channels.map((c) => ({ ...c, botIn: api.state.channels.get(c.id)?.botIn !== false }));
+const adminsOf = (c) => [{ id: c.creator, role: "channel creator" }, ...users.filter((u) => u.admin && u.id !== c.creator).map((u) => ({ id: u.id, role: "workspace admin" }))];
+const channelsState = () => channels.map((c) => ({ ...c, admins: adminsOf(c), botIn: api.state.channels.get(c.id)?.botIn !== false }));
 
 const server = http.createServer(async (req, res) => {
   const path = req.url.split("?")[0];
@@ -257,8 +258,8 @@ form button,.chip{font:inherit;font-weight:700;border:2.5px solid #2e2620;border
 <h4>Add a person</h4><input id="newuser" placeholder="Name, then Enter">
 <h4>Channels</h4><div id="chans"></div>
 <h4>Direct messages</h4><div id="dm"></div></div>
-<div class="main"><div class="head"><span id="head"></span><label id="botlab" style="float:right;font-weight:400;font-size:13px"><input type="checkbox" id="botin"> Bot is in this channel</label></div><div class="msgs" id="msgs"></div>
-<div class="chips" id="chips"></div>
+<div class="main"><div class="head"><span id="head"></span><div id="admins" style="font-weight:400;font-size:13px;margin-top:2px"></div><label id="botlab" style="float:right;font-weight:400;font-size:13px"><input type="checkbox" id="botin"> Bot is in this channel</label></div><div class="msgs" id="msgs"></div>
+<div class="chips" id="chips"></div><div id="hint" style="padding:0 18px 8px;font-size:13px;color:#b54a28;min-height:0"></div>
 <form id="f"><input id="txt" autocomplete="off" placeholder="Type a command, like /sip join"><button>Send</button></form></div></div>
 <script>
 var S={users:[],channels:[],messages:[],rev:0},user=null,chan=null,sig="";
@@ -291,7 +292,7 @@ function render(){
   var groups={};S.messages.forEach(function(m){if(m.members&&m.members.indexOf(user)>=0)groups[m.channel]=m.members});
   Object.keys(groups).forEach(function(gc){var names=groups[gc].filter(function(i){return i!==user}).map(function(i){return uname(i).split(" ")[0]}).join(", ");var g=document.createElement("button");g.className="item"+(chan===gc?" on":"");g.textContent="You, "+names;g.onclick=function(){chan=gc;render()};d.appendChild(g)});
   var isDm=isDmChan(chan),c=S.channels.filter(function(x){return x.id===chan})[0];
-  $("head").textContent=chan&&chan[0]==="M"?"Group message with "+(groups[chan]||[]).filter(function(i){return i!==user}).map(uname).join(", "):isDm?"Sip n' Connect (direct message)":"# "+(c?c.name:"");var bl=$("botlab");bl.style.display=(!isDm&&c)?"":"none";if(c)$("botin").checked=c.botIn!==false;
+  $("head").textContent=chan&&chan[0]==="M"?"Group message with "+(groups[chan]||[]).filter(function(i){return i!==user}).map(uname).join(", "):isDm?"Sip n' Connect (direct message)":"# "+(c?c.name:"");var ad=$("admins");ad.textContent=(!isDm&&c)?"Admins who can start a Circle here: "+c.admins.map(function(a){return uname(a.id)+" ("+a.role+")"}).join(", "):"";var bl=$("botlab");bl.style.display=(!isDm&&c)?"":"none";if(c)$("botin").checked=c.botIn!==false;
 
   var box=$("msgs"),vis=S.messages.filter(function(m){return m.channel===chan&&seen(m)});
   var key=user+"|"+chan+"|"+vis.length+"|"+(vis.length?vis[vis.length-1].id:0)+"|"+S.rev;
@@ -306,10 +307,10 @@ function render(){
     if(m.blocks){m.blocks.forEach(function(b){if(b.type==="section"||b.type==="context"){var t=b.type==="section"?b.text.text:b.elements.map(function(e){return e.text}).join(" ");if(m.blocks.indexOf(b)===0&&t===m.text)return;var d=document.createElement("div");d.className=b.type==="context"?"txt ctx":"txt";fill(d,t);body.appendChild(d)}else if(b.type==="actions"){var ar=document.createElement("div");ar.className="act";b.elements.forEach(function(el){var bt=document.createElement("button");bt.textContent=el.text.text;bt.onclick=function(){post("/_action",{id:m.id,user:user,block_id:b.block_id,action_id:el.action_id})};ar.appendChild(bt)});body.appendChild(ar)}})}row.appendChild(av);row.appendChild(body);box.appendChild(row);
   });
   box.scrollTop=box.scrollHeight;
-  var ch=$("chips");ch.innerHTML="";["/sip setup","/sip join","/sip me","/sip pause","/sip resume","/sip run","/sip history","/sip feedback","/sip wall"].forEach(function(t){var b=document.createElement("button");b.type="button";b.className="chip";b.textContent=t;b.onclick=function(){send(t)};ch.appendChild(b)});
+  var ch=$("chips");ch.innerHTML="";(isDmChan(chan)?["/sip me"]:["/sip setup","/sip join","/sip me"]).forEach(function(t){var b=document.createElement("button");b.type="button";b.className="chip";b.textContent=t;b.onclick=function(){send(t)};ch.appendChild(b)});
   if(!isDmChan(chan)){[["Scheduler: send reminders","remind"],["Scheduler: pair now","run"],["Scheduler: ask for feedback","feedback"]].forEach(function(x){var b=document.createElement("button");b.type="button";b.className="chip";b.textContent=x[0];b.onclick=function(){post("/_scheduler",{kind:x[1],channel:chan})};ch.appendChild(b)})}
 }
-function send(t){if(isDmView()){S.messages.push({id:1e12,channel:chan,to:user,kind:"bot",text:"Slash commands work in channels. Pick a channel first.",ts:0});sig="";render();return}post("/_cmd",{user:user,channel:chan,text:t})}
+function send(t){if(isDmView()&&t.trim()!=="/sip me"){var h=$("hint");h.textContent="Only /sip me works in a direct message. /sip setup and /sip join need a channel: pick one on the left.";setTimeout(function(){h.textContent=""},5000);return}post("/_cmd",{user:user,channel:chan,text:t})}
 function isDmView(){return isDmChan(chan)}
 function poll(){fetch("/_state").then(function(r){return r.json()}).then(function(s){S=s;if(!user)user=S.users[0].id;if(!chan)chan=S.channels[1].id;render()}).catch(function(){})}
 $("user").onchange=function(e){user=e.target.value;if(isDmChan(chan))chan="D"+user;sig="";render()};

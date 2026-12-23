@@ -78,7 +78,7 @@ const FORM_TYPES = ["application/json", "application/x-www-form-urlencoded", "mu
  *   lookupUser(id) -> { name, display } | null     strictChannels: unknown channel ids are channel_not_found
  *   onCall(entry)  every request, for logs/inboxes  onPost(msg) a message that was posted    onResponse(entry) a response_url callback
  */
-export function createSlackApi({ botToken, lookupUser = () => ({ name: "user", display: "User" }), strictChannels = false, channels = [], onCall = () => {}, onPost = () => {}, onResponse = () => {} }) {
+export function createSlackApi({ botToken, lookupUser = () => ({ name: "user", display: "User" }), creatorOf = () => undefined, strictChannels = false, channels = [], onCall = () => {}, onPost = () => {}, onResponse = () => {} }) {
   const state = { botToken, latency: 0, rules: [], seq: 0, channels: new Map(channels.map((c) => [c.id, { botIn: true, ...c }])), dms: new Set() };
   const nextTs = () => slackTs(Date.now(), ++state.seq % 1e6);
 
@@ -115,10 +115,16 @@ export function createSlackApi({ botToken, lookupUser = () => ({ name: "user", d
       onPost({ channel: ch, ts, text: message.text, blocks });
       return { ok: true, channel: ch, ts, message };
     },
+    "conversations.info": (b) => {
+      const ch = state.channels.get(String(b.channel ?? ""));
+      const creator = ch ? ch.creator : creatorOf(String(b.channel ?? ""));
+      if (!ch && creator === undefined) return { ok: false, error: "channel_not_found" };
+      return { ok: true, channel: { id: String(b.channel), name: ch?.name ?? "channel", is_channel: true, is_archived: false, creator: creator ?? null } };
+    },
     "users.info": (b) => {
       const u = lookupUser(String(b.user ?? ""));
       if (!u) return { ok: false, error: "user_not_found" };
-      return { ok: true, user: { id: b.user, team_id: TEAM.id, name: String(u.name).toLowerCase(), deleted: false, real_name: u.display, is_bot: false, profile: { display_name: u.display, real_name: u.display } } };
+      return { ok: true, user: { id: b.user, team_id: TEAM.id, name: String(u.name).toLowerCase(), deleted: false, real_name: u.display, is_bot: false, is_admin: !!u.admin, is_owner: false, is_primary_owner: false, profile: { display_name: u.display, real_name: u.display } } };
     },
   };
 

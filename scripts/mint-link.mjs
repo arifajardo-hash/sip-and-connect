@@ -8,9 +8,9 @@ if (!sub) {
   console.error("Usage: npm run mint-link -- <slackUserId> [destination]   e.g. npm run mint-link -- U12345 /me");
   process.exit(1);
 }
-const allowed = ["/me", "/history", "/feedback", "/dashboard"];
-if (!allowed.includes(dest) && !/^\/wall\/[A-Za-z0-9_-]+$/.test(dest)) {
-  console.error(`Destination must be one of: ${allowed.join(", ")} or /wall/<circleId>`);
+const allowed = ["/me", "/dashboard"];
+if (!allowed.includes(dest) && !/^\/(wall|circle)\/[A-Za-z0-9_-]+$/.test(dest)) {
+  console.error(`Destination must be one of: ${allowed.join(", ")} , /wall/<circleId> or /circle/<circleId>`);
   process.exit(1);
 }
 const env = readDevVars();

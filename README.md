@@ -18,7 +18,7 @@ People opt into a **Circle** (one Slack channel = one Circle). On a cadence, the
 
 ## Architecture
 
-One Next.js app does three jobs: **web pages** (magic-link UI for intro, pause/skip, history, feedback, photo, wall, plus an organizer **dashboard**), **API routes** (`/api/slack/*`, `/api/rounds/*`, `/api/magic/verify`, and session-gated UI actions), and **D1/KV/R2** read/write at runtime. Slack is the entry point and messaging layer; a scheduled Slack Workflow triggers rounds and reminders. See `docs/build-spec.md` for the full design.
+One Next.js app does three jobs: **web pages** (magic-link UI: **`/me`** is the one page for a person, with their profile photo, every Circle they are in with its own pause and skip, wall links, pairing history and a feedback modal; **`/circle/<id>`** is the organizer's Circle setup; **`/dashboard`** lists the Circles they run), **API routes** (`/api/slack/*`, `/api/rounds/*`, `/api/magic/verify`, and session-gated UI actions), and **D1/KV/R2** read/write at runtime. Slack is the entry point and messaging layer; a scheduled Slack Workflow triggers rounds and reminders. See `docs/build-spec.md` for the full design.
 
 ## Data model (D1)
 
@@ -48,7 +48,7 @@ npm run dev -- -p 3100     # terminal 1 (needs SLACK_API_URL=http://localhost:40
 npm run slack:mock         # terminal 2, then open http://localhost:4010
 ```
 
-The mock plays the workspace. Pick a person and a channel, type `/sip setup`, `/sip join`, `/sip me`, and read the replies and DMs. Magic links in the DMs open your local app. **Reset local data** empties your local Circles and people (seed starters stay). It can't run at the same time as `npm run test:local`, since both use port 4010. To use real Slack instead, remove `SLACK_API_URL` and see `npm run slack:dev`.
+The mock plays the workspace. Pick a person and a channel, type `/sip join` or `/sip me` (organizers also `/sip setup`), and read the replies and DMs. Magic links in the DMs open your local app. **Reset local data** empties your local Circles and people (seed starters stay). It can't run at the same time as `npm run test:local`, since both use port 4010. To use real Slack instead, remove `SLACK_API_URL` and see `npm run slack:dev`.
 
 **What the mock does like Slack**
 - **Inbound:** It signs every request with your real `SLACK_SIGNING_SECRET`. Slash commands carry Slack's full field set. Button clicks are full `block_actions` payloads, and the `action_id`, `block_id` and `value` come from the buttons the app really posted, never typed by hand. Events use the `url_verification` and `event_callback` envelopes.
@@ -63,7 +63,7 @@ npm run dev -- -p 3100        # terminal 1
 npm run slack:tour            # terminal 2
 ```
 
-The tour clears your **local** Circles and people, then walks a whole lifecycle and prints each step: `/sip setup`, four people join and save intros through their magic links, a round, each match DM, reminders, Skip and Pause clicks through the real interactivity route, feedback DMs, connect, rating and starter-vote clicks, then `/history`, `/feedback` and `/dashboard`. When it ends, the mock stays up so you can click through the same session at `http://localhost:4010` (add `-- --no-hold` to exit instead).
+The tour clears your **local** Circles and people, then walks a whole lifecycle and prints each step: `/sip setup`, four people join and save intros through their magic links, a round, each match DM, reminders, Skip and Pause clicks through the real interactivity route, feedback DMs, connect, rating and starter-vote clicks, then `/me`, the Circle setup page and `/dashboard`. When it ends, the mock stays up so you can click through the same session at `http://localhost:4010` (add `-- --no-hold` to exit instead).
 
 ## Switching to a real Slack workspace
 
@@ -99,6 +99,18 @@ Webflow Cloud has no cron, so scheduled Slack Workflows call the app. Make three
 The feedback workflow DMs each person in the Circle's latest round "did you connect?", a 1-5 rating and a vote on each starter. Each pair is asked once, so a double-fired workflow is harmless. Send the header `x-run-secret` with the value of `RUN_SECRET` on every one. Use `biweekly` for the other cadence. Manual Circles never run from a schedule; organizers use `/sip run`. A reminder body can add `"day":"Friday"` to name the pairing day; otherwise the app adds the Circle's lead days to today. A cadence run skips any Circle that already paired in the last 6 hours, so a double-fired workflow can't pair twice. Check that your workspace's web request step can send a custom header; I haven't verified that.
 
 You can try both calls locally: in the mock Slack, the **Scheduler** buttons stand in for the workflows.
+
+## Commands and pages
+
+Only three commands exist; everything else is on a page.
+
+| Command | What it does |
+|---|---|
+| `/sip join` | Adds you to the channel's Circle and DMs a link to `/me`. |
+| `/sip me` | DMs a fresh link to `/me`. |
+| `/sip setup` | Organizers only. In a channel with no Circle it creates one. In an existing Circle it DMs the creator a link to that Circle's setup page, which also links to every Circle they run. |
+
+`/me` holds your photo, your Circles (pause, skip, intro, wall), your pairing history and feedback. `/circle/<id>` holds cadence, pause, run a round, who's in and feedback. There is no `/history` or `/feedback` page.
 
 ## Environment variables & secrets
 

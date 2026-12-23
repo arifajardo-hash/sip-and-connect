@@ -1,6 +1,7 @@
 // End-to-end check of the Slack flows with no real Slack.
 // Starts a fake Slack API, sends correctly signed /sip requests to your running dev server, and checks the results.
 // Usage: run `npm run dev` (port from APP_BASE_URL) in one terminal, then `npm run test:local` in another.
+import { SignJWT } from "jose";
 import crypto from "node:crypto";
 import http from "node:http";
 import { execSync } from "node:child_process";
@@ -22,10 +23,12 @@ if (!/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(MOCK)) {
 // ---- fake Slack (the shared simulator: same token check, error shapes and block ids as Slack) ----
 const log = [];      // every call the app made since the last reset: { url, body }
 const posted = [];   // every message the app posted, never reset: the source of truth for buttons
+const creators = {}; // channel id -> creator; the first person to run setup in a channel is its creator unless a test sets one
 const slackApi = createSlackApi({
   botToken: env.SLACK_BOT_TOKEN,
   strictChannels: false, // the test uses throwaway channel ids
-  lookupUser: (id) => ({ name: "mm", display: "Maya", id }),
+  lookupUser: (id) => ({ name: "mm", display: "Maya", id, admin: id === "UADMIN" }),
+  creatorOf: (ch) => creators[ch], // a channel the test never set up has no creator, so conversations.info says channel_not_found
   onCall: (e) => log.push({ url: e.url, body: e.body, status: e.status, response: e.response }),
   onPost: (m) => posted.push(m),
 });
@@ -41,6 +44,7 @@ const timed = async (what, fn) => { const t0 = Date.now(); const r = await fn();
 const CH = "CTEST" + crypto.randomBytes(3).toString("hex").toUpperCase();
 const cmd = async (user, channel, text, name = "test-channel") => {
   log.length = 0;
+  if (text === "setup" && !(channel in creators)) creators[channel] = user;
   const body = slashBody({ command: "/sip", text, userId: user, userName: "u", channelId: channel, channelName: name, responseUrl: MOCK + "/hooks/resp" });
   const { r, ms } = await timed("/sip " + text, () => rfetch(BASE + "/api/slack/commands", { method: "POST", headers: sign(body), body }));
   const ack = { status: r.status, ms, logAtAck: log.length };
@@ -51,10 +55,16 @@ const sql = (q) => JSON.parse(execSync(`npx wrangler d1 execute DB --local --jso
 
 let failed = 0;
 const ok = (label, cond, extra = "") => { console.log(cond ? "PASS" : "FAIL", label, cond ? "" : extra); if (!cond) failed++; };
+const mintSession = async (user, dest = "/me") => {
+  const token = await new SignJWT({ dest }).setProtectedHeader({ alg: "HS256" }).setSubject(user).setAudience("magic").setJti(crypto.randomUUID()).setIssuedAt().setExpirationTime("15m").sign(new TextEncoder().encode(env.MAGIC_LINK_SECRET));
+  return (await rfetch(`${BASE}/api/magic/verify?token=${encodeURIComponent(token)}`, { redirect: "manual" })).headers.get("set-cookie")?.split(";")[0] ?? null;
+};
 const says = (o, re) => o.log.some((l) => re.test(l.body.text || ""));
 
 try {
   await rfetch(BASE + "/link-expired").catch(() => { throw new Error(`Can't reach ${BASE}. Start the app first with: npm run dev`); });
+  // A score is the sum of its votes. Normalise first, in case an earlier manual session left one out of step.
+  sql("UPDATE conversation_starters SET score = COALESCE((SELECT SUM(value) FROM starter_votes WHERE starter_id = conversation_starters.id), 0)");
 
   // Slack signature rules
   const body = "text=setup&user_id=U1&channel_id=" + CH;
@@ -67,7 +77,17 @@ try {
   // Setup and join
   let o = await cmd("U1", CH, "join"); ok("join with no Circle gives a helpful error", o.status === 200 && says(o, /setup/));
   o = await cmd("U1", CH, "setup"); ok("setup creates a Circle, announced in channel", o.log.some((l) => l.body.response_type === "in_channel"));
-  o = await cmd("U1", CH, "setup"); ok("second setup says already a Circle", says(o, /already/));
+  const setupLink = (out) => out.log.find((l) => l.url.endsWith("chat.postMessage") && /\/api\/magic\/verify/.test(l.body.text || ""))?.body.text.match(/<(.+?)\|/)?.[1];
+  const circleByCh = (ch) => sql(`SELECT id FROM circles WHERE slack_channel_id='${ch}'`)[0]?.id;
+  let sl = setupLink(o); let slr = sl ? await rfetch(sl, { redirect: "manual" }) : null;
+  ok("the first setup also DMs the creator the Circle's setup page", !!sl && slr.headers.get("location")?.endsWith(`/circle/${circleByCh(CH)}`), slr?.headers.get("location"));
+  o = await cmd("U1", CH, "setup"); sl = setupLink(o); slr = sl ? await rfetch(sl, { redirect: "manual" }) : null;
+  ok("setup again by the creator DMs the setup page and makes no second Circle", !!sl && slr.headers.get("location")?.endsWith(`/circle/${circleByCh(CH)}`) && sql(`SELECT count(*) n FROM circles WHERE slack_channel_id='${CH}'`)[0].n === 1);
+  creators.CTESTADM = "UOWNER";
+  o = await cmd("UNOPE", "CTESTADM", "setup", "admin-gate"); ok("setup by a non-admin is refused and names the creator", says(o, /admins/) && says(o, /UOWNER/) && !setupLink(o) && sql("SELECT count(*) n FROM circles WHERE slack_channel_id='CTESTADM'")[0].n === 0);
+  o = await cmd("UADMIN", "CTESTADM", "setup", "admin-gate"); ok("a workspace admin can start a Circle in any channel", sql("SELECT count(*) n FROM circles WHERE slack_channel_id='CTESTADM'")[0].n === 1 && !!setupLink(o));
+  o = await cmd("UNOPE", "CTESTADM", "setup", "admin-gate"); ok("a non-admin on an existing Circle is told it is already a Circle", says(o, /already/));
+  o = await cmd("U9", CH, "setup"); ok("setup by someone else says it's already a Circle and DMs nothing", says(o, /already/) && !setupLink(o));
   o = await cmd("U2", CH, "join");
   const dmMsg = o.log.find((l) => l.url.endsWith("chat.postMessage"));
   ok("join DMs a magic link", !!dmMsg && /api\/magic\/verify\?token=/.test(dmMsg.body.text));
@@ -104,6 +124,9 @@ try {
   o = await cmd("U2", CH, "me"); ok("/sip me DMs a fresh link", o.log.some((l) => l.url.endsWith("chat.postMessage") && /verify/.test(l.body.text)));
   o = await cmd("U9", CH, "me"); ok("/sip me for a non-member says join first", says(o, /join/));
   o = await cmd("U2", CH, "wibble"); ok("an unknown command lists what works", says(o, /Here's what works/));
+  for (const gone of ["history", "feedback", "wall", "dashboard", "pause", "resume", "run"]) {
+    o = await cmd("U1", CH, gone); ok(`/sip ${gone} is gone: it lists what works`, says(o, /Here's what works/) && !o.log.some((l) => l.url.endsWith("chat.postMessage")));
+  }
 
   // ---- Phase 5: pairing ----
   const { matchPeople, pickStarters } = await import("../src/lib/pairing.ts");
@@ -204,17 +227,16 @@ try {
   a = await act("UR4", "pause_me", idOf("UR5"));
   ok("someone else's button changes nothing", stat("UR5").s === "active" && !a.hook);
   ok("a button with a bad signature is 401", (await press("UR2", "skip_next", undefined, "wrong")).status === 401 && stat("UR2").o === 0);
-  o = await cmd("UR5", CHR, "pause", "round-test"); ok("/sip pause pauses you", stat("UR5").s === "paused" && says(o, /break/));
-  o = await cmd("UR5", CHR, "resume", "round-test"); ok("/sip resume brings you back", stat("UR5").s === "active" && says(o, /back in/));
-  o = await cmd("U9", CHR, "pause", "round-test"); ok("/sip pause for a non-member says join first", says(o, /not in this Circle/));
 
   // /sip run, trio, and the guards
   await cmd("UT1", CHT, "setup", "trio-test"); await cmd("UT2", CHT, "join", "trio-test"); await cmd("UT3", CHT, "join", "trio-test");
   const TC = circleId(CHT);
-  o = await cmd("UT2", CHT, "run", "trio-test"); ok("/sip run is for organizers only", says(o, /organizers/) && sql(`SELECT count(*) n FROM rounds WHERE circle_id='${TC}'`)[0].n === 0);
+  const runVia = async (who, id = TC) => rfetch(BASE + "/api/circles/update", { method: "POST", headers: { "content-type": "application/json", cookie: who }, body: JSON.stringify({ circleId: id, runRound: true }) });
+  const ut1 = await mintSession("UT1"), ut2 = await mintSession("UT2");
+  ok("running a round is for organizers only", (await runVia(ut2)).status === 403 && sql(`SELECT count(*) n FROM rounds WHERE circle_id='${TC}'`)[0].n === 0);
   await cmd("UT1", CHT, "join", "trio-test");
-  o = await cmd("UT1", CHT, "run", "trio-test");
-  ok("/sip run pairs three people as a trio and announces it", o.log.some((l) => l.body.response_type === "in_channel" && /3 people in 1 group/.test(l.body.text)));
+  let rr = await (await runVia(ut1)).json();
+  ok("a round pairs three people as a trio", rr.round?.status === "paired" && rr.round.pairs === 1 && rr.round.people === 3, JSON.stringify(rr));
   ok("the trio has a third member", sql(`SELECT member_c_id c FROM pairs WHERE circle_id='${TC}'`)[0].c !== null);
   sql(`UPDATE circles SET cadence='weekly' WHERE id='${TC}'`);
   if (sql("SELECT count(*) n FROM circles WHERE cadence='weekly'")[0].n === 1) {
@@ -222,18 +244,14 @@ try {
     ok("a cadence run skips a Circle that just ran", j.results.length === 1 && j.results[0].status === "ran_recently", JSON.stringify(j.results));
   } else console.log("SKIP cadence guard check (other weekly Circles exist locally)");
   sql(`UPDATE participants SET status='paused' WHERE circle_id='${TC}' AND slack_user_id IN ('UT2','UT3')`);
-  o = await cmd("UT1", CHT, "run", "trio-test"); ok("a round with fewer than two people says so", says(o, /at least two/));
+  rr = await (await runVia(ut1)).json(); ok("a round with fewer than two people says so", rr.round?.status === "not_enough", JSON.stringify(rr));
   sql(`UPDATE circles SET status='paused' WHERE id='${TC}'`);
-  o = await cmd("UT1", CHT, "run", "trio-test"); ok("a paused Circle does not run", says(o, /paused/));
+  rr = await (await runVia(ut1)).json(); ok("a paused Circle does not run", rr.round?.status === "paused", JSON.stringify(rr));
 
   // ---- Phase 7: feedback, votes, wall ----
   const CHF = CH + "F", FN = "feedback-test";
-  const sessionFor = async (user, what, ch = CHF, name = FN) => {
-    const out = await cmd(user, ch, what, name);
-    const m = out.log.find((l) => l.url.endsWith("chat.postMessage"))?.body.text.match(/<(.+?)\|/);
-    if (!m) return null;
-    return (await rfetch(m[1], { redirect: "manual" })).headers.get("set-cookie")?.split(";")[0] ?? null;
-  };
+  // A signed-in session for any Slack user, through the real magic-link route (same claims the app signs).
+  const sessionFor = async (user) => mintSession(user, "/me");
   await cmd("UF1", CHF, "setup", FN);
   for (const u of ["UF1", "UF2", "UF3", "UF4"]) await cmd(u, CHF, "join", FN);
   const FC = circleId(CHF);
@@ -286,32 +304,29 @@ try {
   ok("a starter that wasn't sent with the pair can't be voted on", score(notSent) === sql(`SELECT score FROM conversation_starters WHERE id='${notSent}'`)[0].score && sql(`SELECT count(*) n FROM starter_votes WHERE starter_id='${notSent}'`)[0].n === 0);
 
   // product feedback, history, web vote
-  const ck = await sessionFor(M1, "feedback");
-  ok("/sip feedback DMs a login link", !!ck);
+  const ck = await sessionFor(M1);
   const postJson = (path, b, c) => rfetch(BASE + path, { method: "POST", headers: { "content-type": "application/json", ...(c ? { cookie: c } : {}) }, body: JSON.stringify(b) });
   ok("feedback without a session is 401", (await postJson("/api/feedback", { kind: "bug", text: "x" })).status === 401);
   ok("feedback with a bad kind is 400", (await postJson("/api/feedback", { kind: "meh", text: "x" }, ck)).status === 400);
   ok("empty feedback is 400", (await postJson("/api/feedback", { kind: "bug", text: "   " }, ck)).status === 400);
   ok("feedback is saved from the session identity", (await postJson("/api/feedback", { kind: "product_idea", text: "Let me pick my day", from_slack_id: "UEVIL" }, ck)).status === 201
     && sql(`SELECT from_slack_id f, status s FROM feedback WHERE text='Let me pick my day'`).every((x) => x.f === M1 && x.s === "new"));
-  ok("/feedback page renders", (await (await rfetch(BASE + "/feedback", { headers: { cookie: ck } })).text()).includes("Got an idea"));
-  const ch2 = await sessionFor(M1, "history");
-  const hist = await (await rfetch(BASE + "/history", { headers: { cookie: ch2 } })).text();
-  ok("/history shows your own round and starters", /Good one/.test(hist) && hist.includes(S1));
-  const hist2 = await (await rfetch(BASE + "/history", { headers: { cookie: await sessionFor(outsider, "history") } })).text();
-  ok("/history doesn't show someone else's pair starters", !hist2.includes(S1) );
+  ok("/me has the feedback modal (a dialog and the button that opens it)", (await (await rfetch(BASE + "/me", { headers: { cookie: ck } })).text()).includes("<dialog"));
+  ok("the old /feedback and /history pages are gone", (await rfetch(BASE + "/feedback", { headers: { cookie: ck } })).status === 404 && (await rfetch(BASE + "/history", { headers: { cookie: ck } })).status === 404);
+  const ch2 = await sessionFor(M1);
+  const hist = await (await rfetch(BASE + "/me", { headers: { cookie: ch2 } })).text();
+  ok("/me shows your own rounds and their starters", /Good one/.test(hist) && hist.includes(S1));
+  const hist2 = await (await rfetch(BASE + "/me", { headers: { cookie: await sessionFor(outsider) } })).text();
+  ok("/me doesn't show someone else's pair starters", !hist2.includes(S1));
   ok("web vote works for a starter you were sent", (await postJson("/api/starters/vote", { starterId: S1, value: 1 }, ch2)).status === 200 && score(S1) === base);
   ok("web vote for a starter you weren't sent is 403", (await postJson("/api/starters/vote", { starterId: notSent, value: 1 }, ch2)).status === 403);
   ok("web vote with a bad value is 400", (await postJson("/api/starters/vote", { starterId: S1, value: 5 }, ch2)).status === 400);
 
   // wall
-  const cw = await sessionFor(M1, "wall");
-  const co = await sessionFor("UOUT", "wall", CH + "X", "elsewhere");
-  ok("/sip wall DMs a link for members", !!cw);
-  ok("/sip wall for a non-member gets no link", co === null);
+  const cw = await sessionFor(M1);
   const wallPage = await (await rfetch(BASE + `/wall/${FC}`, { headers: { cookie: cw } })).text();
   ok("the wall page renders for a member", wallPage.includes("feedback-test"));
-  const ck2 = await sessionFor("UOUT2", "feedback", CH + "X", "elsewhere");
+  const ck2 = await sessionFor("UOUT2");
   ok("the wall page is closed to non-members", (await (await rfetch(BASE + `/wall/${FC}`, { headers: { cookie: ck2 } })).text()).includes("for members"));
   const form = (fields, file) => { const f = new FormData(); for (const [k, v] of Object.entries(fields)) f.set(k, v); if (file) f.set("photo", file); return f; };
   const wpost = (f, c = cw) => rfetch(BASE + "/api/wall", { method: "POST", headers: c ? { cookie: c } : {}, body: f });
@@ -336,19 +351,23 @@ try {
   const big = new Uint8Array(5 * 1024 * 1024 + 10); big.set(png);
   ok("an oversize photo is rejected", (await wpost(form({ circleId: FC, type: "photo" }, new File([big], "big.png", { type: "image/png" })))).status === 413);
   ok("the page lists the posts", (await (await rfetch(BASE + `/wall/${FC}`, { headers: { cookie: cw } })).text()).includes("We shipped the thing"));
-  ok("someone else can't take down your post", (await postJson("/api/wall", { hide: upj.id }, await sessionFor(["UF2", "UF3", "UF4"].find((u) => u !== M1), "wall"))).status === 403);
+  ok("someone else can't take down your post", (await postJson("/api/wall", { hide: upj.id }, await sessionFor(["UF2", "UF3", "UF4"].find((u) => u !== M1)))).status === 403);
   ok("you can take down your own photo, and it's gone", (await postJson("/api/wall", { hide: upj.id }, cw)).status === 200 && (await rfetch(BASE + `/api/wall/image/${upj.id}`, { headers: { cookie: cw } })).status === 404);
 
   // ---- Phase 8: organizer dashboard ----
-  o = await cmd("UF2", CHF, "dashboard", FN);
-  ok("/sip dashboard is for organizers only", says(o, /organizers/) && !o.log.some((l) => l.url.endsWith("chat.postMessage")));
-  const dOrg = await sessionFor("UF1", "dashboard");
-  const dMem = await sessionFor("UF2", "wall");
-  ok("/sip dashboard DMs an organizer a link", !!dOrg);
+  const dOrg = await sessionFor("UF1");
+  const dMem = await sessionFor("UF2");
   const dPage = await (await rfetch(BASE + "/dashboard", { headers: { cookie: dOrg } })).text();
-  ok("the dashboard shows the Circle, its people and the latest round", dPage.includes("feedback-test") && dPage.includes("Latest round") && dPage.includes("in, "));
-  ok("the dashboard shows feedback from the Circle's own members", dPage.includes("Let me pick my day"));
+  ok("the Circles list shows the Circle and a link to its setup page", dPage.includes("feedback-test") && dPage.includes(`/circle/${FC}`) && dPage.includes(" in"));
+  const cPage = await (await rfetch(BASE + `/circle/${FC}`, { headers: { cookie: dOrg } })).text();
+  ok("a Circle's setup page shows its people and the latest round", cPage.includes("feedback-test") && cPage.includes("Latest round") && cPage.includes("Who") && cPage.includes("Settings"));
+  ok("a Circle's setup page shows feedback from its own members", cPage.includes("Let me pick my day"));
+  ok("a Circle's setup page links to all your Circles", cPage.includes('href="/dashboard"'));
   ok("a member who isn't an organizer sees no Circles", (await (await rfetch(BASE + "/dashboard", { headers: { cookie: dMem } })).text()).includes("No Circles to run yet"));
+  const nope = await (await rfetch(BASE + `/circle/${FC}`, { headers: { cookie: dMem } })).text();
+  ok("a non-organizer can't open a Circle's setup page", /organizers/.test(nope) && !nope.includes("Latest round") && !nope.includes("Let me pick my day"));
+  ok("a made-up Circle id looks the same as someone else's", (await (await rfetch(BASE + "/circle/not-a-circle", { headers: { cookie: dOrg } })).text()).includes("organizers"));
+  ok("the setup page without a session redirects", (await (await rfetch(BASE + `/circle/${FC}`, { redirect: "manual" })).text()).includes("url=/link-expired"));
   ok("the dashboard without a session redirects", (await (await rfetch(BASE + "/dashboard", { redirect: "manual" })).text()).includes("url=/link-expired"));
 
   const upd = (b, c) => postJson("/api/circles/update", b, c);
@@ -400,7 +419,7 @@ try {
   sql(`UPDATE participants SET intro='Loves a slow morning' WHERE circle_id IN ('${IA}','${IB}')`);
 
   // A community question in Circle A joins A's starters only.
-  const wa = await sessionFor("UEA2", "wall", CHA, "circle-a");
+  const wa = await sessionFor("UEA2");
   const qf = new FormData(); qf.set("circleId", IA); qf.set("type", "question"); qf.set("text", "Which book would you hand to a stranger?"); qf.set("asStarter", "on");
   ok("a community question is posted in Circle A", (await rfetch(BASE + "/api/wall", { method: "POST", headers: { cookie: wa }, body: qf })).status === 201);
   const cs = sql(`SELECT id FROM conversation_starters WHERE text='Which book would you hand to a stranger?'`)[0].id;
@@ -430,7 +449,7 @@ try {
   log.length = 0;
   const fa = await (await fb({ circleId: IA }, RS)).json(); const fbb = await (await fb({ circleId: IB }, RS)).json();
   ok("feedback is asked in both Circles", fa.results[0].sent === 5 && fbb.results[0].sent === 5, JSON.stringify([fa, fbb]));
-  const gA = groupsOf(IA)[0], uA = sql(`SELECT slack_user_id u FROM participants WHERE id='${gA.a}'`)[0].u;
+  const gA = groupsOf(IA)[0], uA = sql(`SELECT slack_user_id u FROM participants WHERE id IN ('${gA.a}','${gA.b}') AND slack_user_id <> 'UEX' LIMIT 1`)[0].u; // not UEX: they are in both Circles, so their newest DM could be Circle B's
   await press(uA, "fb_connected"); await press(uA, "fb_rate_5");
   const stA = sql(`SELECT starter_id s FROM pair_starters WHERE pair_id='${gA.id}'`)[0].s;
   const sc0 = score(stA); await press(uA, "vote_up", `|${stA}`);
@@ -440,9 +459,12 @@ try {
   ok("someone from Circle B can't answer for Circle A's pair", (await act("UEB2", "fb_not_yet", gA.id)).hook === undefined && sql(`SELECT status s FROM pairs WHERE id='${gA.id}'`)[0].s === "connected");
 
   // Each organizer sees their own Circle and nothing of the other.
-  const dA = await sessionFor("UEA1", "dashboard", CHA, "circle-a"), dB = await sessionFor("UEB1", "dashboard", CHB, "circle-b");
-  const pgA = await (await rfetch(BASE + "/dashboard", { headers: { cookie: dA } })).text(), pgB = await (await rfetch(BASE + "/dashboard", { headers: { cookie: dB } })).text();
-  ok("an organizer's dashboard shows their Circle and not the other", pgA.includes("circle-a") && !pgA.includes("circle-b") && pgB.includes("circle-b") && !pgB.includes("circle-a"));
+  const dA = await sessionFor("UEA1"), dB = await sessionFor("UEB1");
+  const pgA = await (await rfetch(BASE + `/circle/${IA}`, { headers: { cookie: dA } })).text(), pgB = await (await rfetch(BASE + `/circle/${IB}`, { headers: { cookie: dB } })).text();
+  const listA = await (await rfetch(BASE + "/dashboard", { headers: { cookie: dA } })).text();
+  ok("an organizer's Circles list shows their Circle and not the other", listA.includes("circle-a") && !listA.includes("circle-b"));
+  ok("each organizer's setup page is their own Circle's", pgA.includes("circle-a") && !pgA.includes("circle-b") && pgB.includes("circle-b") && !pgB.includes("circle-a"));
+  ok("an organizer can't open the other Circle's setup page", !(await (await rfetch(BASE + `/circle/${IB}`, { headers: { cookie: dA } })).text()).includes("Latest round"));
   ok("the dashboard shows the latest round and a connected group", /Latest round/.test(pgA) && /Met/.test(pgA));
   ok("a Circle B organizer can't change Circle A", (await upd({ circleId: IA, cadence: "weekly" }, dB)).status === 403);
 
@@ -453,6 +475,52 @@ try {
   const s1 = startersOf(x1.results[0].roundId), s2 = startersOf(x3.results[0].roundId);
   ok("a second round pairs all five again", x3.results[0].status === "paired" && x3.results[0].people === 5, JSON.stringify(x3));
   ok("the second round's starters are all fresh", s2.size === 4 && ![...s2].some((x) => s1.has(x)));
+
+  // ---- /me is the hub: every Circle, per-Circle pause and skip, wall links, who you have met ----
+  const hubX = await sessionFor("UEX"), hubA = await sessionFor("UEA1");
+  const pageX = await (await rfetch(BASE + "/me", { headers: { cookie: hubX } })).text();
+  ok("/me lists every Circle the person is in", pageX.includes("circle-a") && pageX.includes("circle-b"));
+  ok("/me links to the wall of each Circle", pageX.includes(`/wall/${IA}`) && pageX.includes(`/wall/${IB}`));
+  ok("/me has a Pause and a Skip button for each Circle", (pageX.match(/Pause me/g) || []).length === 2 && (pageX.match(/Skip next round/g) || []).length === 2);
+  ok("/me shows the Circle setup link only to organizers", !pageX.includes("Circle setup") && (await (await rfetch(BASE + "/me", { headers: { cookie: hubA } })).text()).includes(`/circle/${IA}`));
+  ok("/me has the feedback modal (a dialog and the button that opens it)", pageX.includes("<dialog") && pageX.includes("Got an idea? A bug?"));
+  const partnerNames = sql(`SELECT DISTINCT o.display_name n FROM pairs p JOIN participants x ON x.id IN (p.member_a_id, p.member_b_id, p.member_c_id) JOIN participants o ON o.id IN (p.member_a_id, p.member_b_id, p.member_c_id) AND o.id <> x.id WHERE x.slack_user_id='UEX'`).map((r) => String(r.n).replace(/&/g, "&amp;"));
+  ok("/me lists who you have been paired with, in full", pageX.includes("Who you") && /\d+ rounds?, \d+ where you connected/.test(pageX.replace(/<!-- -->/g, "")) && /Brewing|Met/.test(pageX) && partnerNames.some((n) => pageX.includes(n)));
+  const px = sql(`SELECT id, circle_id FROM participants WHERE slack_user_id='UEX'`);
+  const xa = px.find((r) => r.circle_id === IA).id, xb = px.find((r) => r.circle_id === IB).id;
+  const mePost = (b) => rfetch(BASE + "/api/me", { method: "POST", headers: { "content-type": "application/json", cookie: hubX }, body: JSON.stringify(b) });
+  await mePost({ participantId: xa, status: "paused" });
+  await mePost({ participantId: xb, optOutNextRound: true });
+  const rx = sql(`SELECT circle_id, status, opt_out_next_round o FROM participants WHERE slack_user_id='UEX'`);
+  ok("pausing in one Circle leaves the other alone", rx.find((r) => r.circle_id === IA).status === "paused" && rx.find((r) => r.circle_id === IB).status === "active");
+  ok("skipping in one Circle leaves the other alone", rx.find((r) => r.circle_id === IB).o === 1 && rx.find((r) => r.circle_id === IA).o === 0);
+  await mePost({ participantId: xa, status: "active" });
+  await mePost({ participantId: xb, optOutNextRound: false });
+
+  // ---- Profile photo ----
+  const fdPhoto = (file) => { const f = new FormData(); f.set("photo", file); return f; };
+  const upPhoto = (cookie, fd) => rfetch(BASE + "/api/profile", { method: "POST", headers: cookie ? { cookie } : {}, body: fd });
+  const getPhoto = (cookie, who = "UEX") => rfetch(BASE + `/api/profile/photo/${who}`, { headers: cookie ? { cookie } : {} });
+  const pngFile = () => new File([png], "me.png", { type: "image/png" });
+  ok("a photo upload needs a session", (await upPhoto(null, fdPhoto(pngFile()))).status === 401);
+  ok("a non-image is rejected", (await upPhoto(hubX, fdPhoto(new File(["hello there"], "a.png", { type: "image/png" })))).status === 415);
+  ok("a PNG labelled as JPEG is rejected", (await upPhoto(hubX, fdPhoto(new File([png], "a.jpg", { type: "image/jpeg" })))).status === 415);
+  const bigPng = new Uint8Array(5 * 1024 * 1024 + 16); bigPng.set(png);
+  ok("an oversize photo is rejected", (await upPhoto(hubX, fdPhoto(new File([bigPng], "big.png", { type: "image/png" })))).status === 413);
+  ok("a real PNG uploads", (await upPhoto(hubX, fdPhoto(pngFile()))).status === 200);
+  const key1 = sql("SELECT photo_key k FROM profiles WHERE slack_user_id='UEX'")[0]?.k;
+  ok("the photo is filed under the signed-in person", !!key1 && key1.startsWith("profile/UEX/"));
+  let gp = await getPhoto(hubX);
+  ok("you can see your own photo", gp.status === 200 && gp.headers.get("content-type") === "image/png" && gp.headers.get("x-content-type-options") === "nosniff");
+  ok("someone in the same Circle can see it", (await getPhoto(hubA)).status === 200);
+  ok("someone who shares no Circle can't see it", (await getPhoto(await sessionFor("UOUT2"))).status === 404);
+  ok("a photo without a session is 401", (await getPhoto(null)).status === 401);
+  ok("/me shows your photo", (await (await rfetch(BASE + "/me", { headers: { cookie: hubX } })).text()).includes("/api/profile/photo/UEX"));
+  ok("a Circle's setup page shows members' photos to its organizer", (await (await rfetch(BASE + `/circle/${IA}`, { headers: { cookie: hubA } })).text()).includes("/api/profile/photo/UEX"));
+  ok("a new photo replaces the old one", (await upPhoto(hubX, fdPhoto(pngFile()))).status === 200 && sql("SELECT count(*) n FROM profiles WHERE slack_user_id='UEX'")[0].n === 1 && sql("SELECT photo_key k FROM profiles WHERE slack_user_id='UEX'")[0].k !== key1);
+  ok("removing it needs a session", (await postJson("/api/profile", { remove: true }, null)).status === 401);
+  ok("you can remove your photo", (await postJson("/api/profile", { remove: true }, hubX)).status === 200 && (await getPhoto(hubX)).status === 404);
+  ok("/me has no photo after removing it", !(await (await rfetch(BASE + "/me", { headers: { cookie: hubX } })).text()).includes("/api/profile/photo/UEX"));
 
   // ---- Phase 10: the stand-in behaves like Slack, and the app copes when Slack doesn't ----
   const fields = new URLSearchParams(slashBody({ userId: "U1", userName: "u", channelId: "C1", channelName: "c", responseUrl: MOCK + "/hooks/x" }));
@@ -526,23 +594,22 @@ try {
   console.error("\n" + (e instanceof Error ? e.message : e));
   failed++;
 } finally {
-  try {
-    sql("DELETE FROM starter_votes WHERE starter_id NOT IN (SELECT id FROM conversation_starters WHERE source='seed') OR slack_user_id LIKE 'UF%' OR slack_user_id LIKE 'UR%' OR slack_user_id LIKE 'UE%'");
-    sql("DELETE FROM feedback WHERE text='Let me pick my day'");
-    // Rate-limit counters live in local KV; clear this run's so repeated runs start sameCircle.
-    for (const u of ["UF1", "UF2", "UF3", "UF4", "UEA2"]) for (const k of [`rl:wall:${u}`, `rl:feedback:${u}`]) { try { execSync(`npx wrangler kv key delete --local --binding KV "${k}"`, { cwd: root, stdio: "ignore" }); } catch { /* not set */ } }
-    sql("DELETE FROM conversation_starters WHERE source='community' AND circle_id IN (SELECT id FROM circles WHERE slack_channel_id LIKE 'CTEST%')");
-    sql("DELETE FROM circle_wall WHERE circle_id IN (SELECT id FROM circles WHERE slack_channel_id LIKE 'CTEST%')");
-    sql("UPDATE conversation_starters SET score = COALESCE((SELECT SUM(value) FROM starter_votes v WHERE v.starter_id = conversation_starters.id), 0)");
-    for (const c of [CH, CH + "R", CH + "T", CH + "F", CH + "A", CH + "B"]) {
-      const cid = `(SELECT id FROM circles WHERE slack_channel_id='${c}')`;
-      sql(`DELETE FROM pair_starters WHERE pair_id IN (SELECT id FROM pairs WHERE circle_id IN ${cid})`);
-      sql(`DELETE FROM pairs WHERE circle_id IN ${cid}`);
-      sql(`DELETE FROM rounds WHERE circle_id IN ${cid}`);
-      sql(`DELETE FROM participants WHERE circle_id IN ${cid}`);
-      sql(`DELETE FROM circles WHERE slack_channel_id='${c}'`);
-    }
-  } catch { /* nothing to sameCircle */ }
+  // Each step on its own, in dependency order, so one failure can't leave the rest behind.
+  const tidy = (q) => { try { sql(q); } catch { /* nothing to tidy, or already gone */ } };
+  const mine = "(SELECT id FROM circles WHERE slack_channel_id LIKE 'CTEST%')";
+  tidy("DELETE FROM starter_votes WHERE starter_id NOT IN (SELECT id FROM conversation_starters WHERE source='seed') OR slack_user_id LIKE 'UF%' OR slack_user_id LIKE 'UR%' OR slack_user_id LIKE 'UE%'");
+  tidy("DELETE FROM feedback WHERE text='Let me pick my day'");
+  // Rate-limit counters live in local KV; clear this run's so repeated runs start the same.
+  for (const u of ["UF1", "UF2", "UF3", "UF4", "UEA2", "UEX"]) for (const k of [`rl:wall:${u}`, `rl:feedback:${u}`, `rl:profile:${u}`]) { try { execSync(`npx wrangler kv key delete --local --binding KV "${k}"`, { cwd: root, stdio: "ignore" }); } catch { /* none set */ } }
+  tidy("DELETE FROM profiles WHERE slack_user_id LIKE 'UE%' OR slack_user_id LIKE 'UF%'");
+  tidy(`DELETE FROM pair_starters WHERE pair_id IN (SELECT id FROM pairs WHERE circle_id IN ${mine})`);
+  tidy(`DELETE FROM pairs WHERE circle_id IN ${mine}`);
+  tidy(`DELETE FROM rounds WHERE circle_id IN ${mine}`);
+  tidy(`DELETE FROM circle_wall WHERE circle_id IN ${mine}`);
+  tidy(`DELETE FROM conversation_starters WHERE source='community' AND circle_id IN ${mine}`);
+  tidy(`DELETE FROM participants WHERE circle_id IN ${mine}`);
+  tidy(`DELETE FROM circles WHERE slack_channel_id LIKE 'CTEST%'`);
+  tidy("UPDATE conversation_starters SET score = COALESCE((SELECT SUM(value) FROM starter_votes v WHERE v.starter_id = conversation_starters.id), 0)");
   mock.close();
   console.log(failed ? `\n${failed} check(s) failed.` : "\nAll checks passed.");
   process.exit(failed ? 1 : 0);
