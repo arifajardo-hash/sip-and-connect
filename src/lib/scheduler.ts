@@ -33,5 +33,5 @@ export async function readTarget(req: Request): Promise<Target | Response> {
   const cadence = typeof body.cadence === "string" ? body.cadence : "";
   if (circleId) return { ids: [circleId], force: true, body };
   if (cadence === "weekly" || cadence === "biweekly") return { ids: await circleIdsForCadence(cadence), force: false, body };
-  return Response.json({ error: "Send cadence=weekly, cadence=biweekly or a circleId. Manual Circles only run from /sip run." }, { status: 400 });
+  return Response.json({ error: "Send cadence=weekly, cadence=biweekly or a circleId. Manual Circles run from their setup page." }, { status: 400 });
 }

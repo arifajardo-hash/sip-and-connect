@@ -72,6 +72,23 @@ export async function postToChannel(channel: string, text: string): Promise<void
   await api("chat.postMessage", { channel, text });
 }
 
+/**
+ * Who may start a Circle in a channel: the channel's creator or a workspace admin/owner. Slack's public API does not
+ * list channel managers, so those two are what the bot can verify. Fails closed: if either lookup fails, nobody passes.
+ */
+export async function canStartCircle(channelId: string, userId: string): Promise<{ ok: boolean; creator?: string; error?: boolean }> {
+  try {
+    const [{ channel }, { user }] = await Promise.all([
+      api<{ channel: { creator?: string } }>("conversations.info", { channel: channelId }),
+      api<{ user: { is_admin?: boolean; is_owner?: boolean; is_primary_owner?: boolean } }>("users.info", { user: userId }),
+    ]);
+    const admin = !!(user.is_admin || user.is_owner || user.is_primary_owner);
+    return { ok: channel.creator === userId || admin, creator: channel.creator };
+  } catch {
+    return { ok: false, error: true };
+  }
+}
+
 export async function displayName(userId: string, fallback: string): Promise<string> {
   try {
     const { user } = await api<{ user: { name?: string; real_name?: string; profile?: { display_name?: string; real_name?: string } } }>("users.info", { user: userId });

@@ -1,11 +1,9 @@
 import { buildMagicLink } from "@/lib/auth";
-import { addParticipant, circleByChannel, createCircle, participantsForUser, updateParticipant } from "@/lib/db";
-import { afterAck, displayName, dm, respond, verifySlackSignature } from "@/lib/slack";
+import { addParticipant, circleByChannel, createCircle, participantsForUser } from "@/lib/db";
+import { afterAck, canStartCircle, displayName, dm, respond, verifySlackSignature } from "@/lib/slack";
 import { slackCopy } from "@/lib/copy";
 import { getEnv } from "@/lib/env";
-import { organizedCircles } from "@/lib/dashboard";
-import { isOrganizer, runRound } from "@/lib/rounds";
-import { ui } from "@/lib/copy";
+import { isOrganizer } from "@/lib/rounds";
 
 /** Empty or unset = every channel. Otherwise only the listed channel IDs. */
 function channelAllowed(channelId: string) {
@@ -22,8 +20,19 @@ async function handle(c: Cmd) {
     switch (c.sub) {
       case "setup": {
         if (c.channelName === "directmessage" || c.channelId.startsWith("D")) return say(slackCopy.setupInChannel);
-        const circle = await createCircle(c.channelId, c.channelName, c.userId);
-        return circle ? say(slackCopy.circleCreated(circle.name), true) : say(slackCopy.alreadyCircle);
+        // First time here: make the Circle. Any time after, the organizer lands on the same setup page.
+        let made = null;
+        if (!(await circleByChannel(c.channelId))) {
+          const gate = await canStartCircle(c.channelId, c.userId);
+          if (gate.error) return say(slackCopy.hiccup);
+          if (!gate.ok) return say(slackCopy.notAdmin(gate.creator));
+          made = await createCircle(c.channelId, c.channelName, c.userId);
+        }
+        const circle = made ?? (await circleByChannel(c.channelId));
+        if (!circle) return say(slackCopy.hiccup);
+        if (!isOrganizer(circle, c.userId)) return say(slackCopy.alreadyCircle);
+        await dm(c.userId, slackCopy.setupDm(await buildMagicLink(c.userId, `/circle/${circle.id}`)));
+        return made ? say(slackCopy.circleCreated(circle.name), true) : say(slackCopy.sentLink);
       }
       case "join": {
         const circle = await circleByChannel(c.channelId);
@@ -35,44 +44,6 @@ async function handle(c: Cmd) {
       case "me": {
         if (!(await participantsForUser(c.userId)).length) return say(slackCopy.noParticipant);
         await dm(c.userId, slackCopy.linkDm(await buildMagicLink(c.userId, "/me")));
-        return say(slackCopy.sentLink);
-      }
-      case "run": {
-        const circle = await circleByChannel(c.channelId);
-        if (!circle) return say(slackCopy.noCircle);
-        if (!isOrganizer(circle, c.userId)) return say(ui.errors.notOrganizer);
-        await say(slackCopy.runWorking);
-        const r = await runRound(circle.id, { force: true });
-        if (r.status === "paired") return say(slackCopy.roundMade(r.pairs, r.people), true);
-        return say(r.status === "paused" ? slackCopy.circlePaused : slackCopy.notEnough);
-      }
-      case "pause": case "resume": {
-        const circle = await circleByChannel(c.channelId);
-        if (!circle) return say(slackCopy.noCircle);
-        const mine = (await participantsForUser(c.userId)).find((p) => p.circle_id === circle.id);
-        if (!mine) return say(slackCopy.notInCircle);
-        await updateParticipant(mine.id, { status: c.sub === "pause" ? "paused" : "active" });
-        return say(c.sub === "pause" ? slackCopy.paused : slackCopy.resumed);
-      }
-      case "history": case "feedback": {
-        // Anyone in Slack can send product feedback. History needs a Circle: it's your own rounds.
-        if (c.sub === "history" && !(await participantsForUser(c.userId)).length) return say(slackCopy.noParticipant);
-        await dm(c.userId, slackCopy.linkDm(await buildMagicLink(c.userId, `/${c.sub}`)));
-        return say(slackCopy.sentLink);
-      }
-      case "wall": {
-        const circle = await circleByChannel(c.channelId);
-        const mine = await participantsForUser(c.userId);
-        // In a Circle's channel: that Circle's wall. Anywhere else: your only Circle, if you have exactly one.
-        const target = circle ? mine.find((p) => p.circle_id === circle.id) : mine.length === 1 ? mine[0] : undefined;
-        if (!target) return say(circle ? slackCopy.wallNotMember : mine.length ? slackCopy.noCircle : slackCopy.noParticipant);
-        await dm(c.userId, slackCopy.linkDm(await buildMagicLink(c.userId, `/wall/${target.circle_id}`)));
-        return say(slackCopy.sentLink);
-      }
-      case "dashboard": {
-        // Only people who organize a Circle get this link.
-        if (!(await organizedCircles(c.userId)).length) return say(ui.errors.notOrganizer);
-        await dm(c.userId, slackCopy.linkDm(await buildMagicLink(c.userId, "/dashboard")));
         return say(slackCopy.sentLink);
       }
       default:
